@@ -1,0 +1,39 @@
+# Hydrus Extended -- client api hx.kvmeta: hook
+#
+# Part of the thin-fork patch layer over upstream hydrus (v698).
+# Applies to: hydrus/client/networking/api/ClientLocalServerCore.py
+# Purpose: route 'hx.kvmeta:' (and '-hx.kvmeta:') api search strings through the
+# system-predicate parser instead of treating them as tags
+#
+# This patch only adds a guarded hook into `hx` (Hydrus Extended). All
+# logic lives in the hx/ package; every hook is wrapped so a failure
+# inside the extension can never break the vanilla client.
+--- a/hydrus/client/networking/api/ClientLocalServerCore.py
++++ b/hydrus/client/networking/api/ClientLocalServerCore.py
+@@ -1122,18 +1122,24 @@
+     return tag_service_key
+     
+ 
+ def ConvertTagListToPredicates( request, tag_list, do_permission_check = True, error_on_invalid_tag = True ) -> list[ ClientSearchPredicate.Predicate ]:
+     
+     or_tag_lists = [ tag for tag in tag_list if isinstance( tag, list ) ]
+     tag_strings = [ tag for tag in tag_list if isinstance( tag, str ) ]
+     
+-    system_predicate_strings = [ tag for tag in tag_strings if tag.startswith( 'system:' ) ]
+-    tags = [ tag for tag in tag_strings if not tag.startswith( 'system:' ) ]
++    # added by Hydrus Extended -- 'hx.kvmeta:' search predicates ride along with system predicates
++    def _is_extended_predicate_string( tag: str ) -> bool:
++        
++        return tag.startswith( 'hx.kvmeta:' ) or tag.startswith( '-hx.kvmeta:' )
++        
++    
++    system_predicate_strings = [ tag for tag in tag_strings if tag.startswith( 'system:' ) or _is_extended_predicate_string( tag ) ]
++    tags = [ tag for tag in tag_strings if not tag.startswith( 'system:' ) and not _is_extended_predicate_string( tag ) ]
+     
+     negated_tags = [ tag for tag in tags if tag.startswith( '-' ) ]
+     tags = [ tag for tag in tags if not tag.startswith( '-' ) ]
+     
+     dirty_negated_tags = negated_tags
+     dirty_tags = tags
+     
+     negated_tags = HydrusTags.CleanTags( dirty_negated_tags )

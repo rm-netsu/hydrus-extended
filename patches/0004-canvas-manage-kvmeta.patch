@@ -1,0 +1,55 @@
+# Hydrus Extended -- kvmeta entries in the canvas (viewer) manage menus
+#
+# Part of the thin-fork patch layer over upstream hydrus (v698).
+# Applies to: hydrus/client/gui/canvas/ClientGUICanvas.py
+# Purpose: "manage -> key-value metadata (KVMeta)" in both media viewer context menus
+#
+# This patch only adds a guarded hook into `hx` (Hydrus Extended). All
+# logic lives in the hx/ package; every hook is wrapped so a failure
+# inside the extension can never break the vanilla client.
+--- a/hydrus/client/gui/canvas/ClientGUICanvas.py
++++ b/hydrus/client/gui/canvas/ClientGUICanvas.py
+@@ -1935,16 +1935,21 @@
+                 notes_str = '{} ({})'.format( notes_str, HydrusNumbers.ToHumanInt( num_notes ) )
+                 
+             
+             ClientGUIMenus.AppendMenuItem( manage_menu, notes_str, 'Manage this file\'s notes.', self._ManageNotes )
+             
+             ClientGUIMenus.AppendMenuItem( manage_menu, 'times', 'Edit the timestamps for your files.', self._ManageTimestamps )
+             ClientGUIMenus.AppendMenuItem( manage_menu, 'force filetype', 'Force your files to appear as a different filetype.', ClientGUIMediaModalActions.SetFilesForcedFiletypes, self, [ self._current_media ] )
+             
++            # added by Hydrus Extended -- manage kv metadata for the viewed file
++            import hx
++            
++            ClientGUIMenus.AppendMenuItem( manage_menu, 'key-value metadata (KVMeta)', 'Manage the extended key-value metadata for this file.', hx.HXHooks.LaunchManageKVMetaDialog, self, [ self._current_media ] )
++            
+             ClientGUIMediaMenus.AddManageFileViewingStatsMenu( self, manage_menu, [ self._current_media ] )
+             
+             ClientGUIMenus.AppendMenu( menu, manage_menu, 'manage' )
+             
+             ClientGUIMediaMenus.AddKnownURLsViewCopyMenu( self, self, menu, self._current_media, 1 )
+             
+             ClientGUIMediaMenus.AddOpenMenu( self, self, menu, self._current_media, [ self._current_media ] )
+             
+@@ -4797,16 +4802,21 @@
+                 notes_str = '{} ({})'.format( notes_str, HydrusNumbers.ToHumanInt( num_notes ) )
+                 
+             
+             ClientGUIMenus.AppendMenuItem( manage_menu, notes_str, 'Manage this file\'s notes.', self._ManageNotes )
+             
+             ClientGUIMenus.AppendMenuItem( manage_menu, 'times', 'Edit the timestamps for your files.', self._ManageTimestamps )
+             ClientGUIMenus.AppendMenuItem( manage_menu, 'force filetype', 'Force your files to appear as a different filetype.', ClientGUIMediaModalActions.SetFilesForcedFiletypes, self, [ self._current_media ] )
+             
++            # added by Hydrus Extended -- manage kv metadata for the viewed file
++            import hx
++            
++            ClientGUIMenus.AppendMenuItem( manage_menu, 'key-value metadata (KVMeta)', 'Manage the extended key-value metadata for this file.', hx.HXHooks.LaunchManageKVMetaDialog, self, [ self._current_media ] )
++            
+             ClientGUIMediaMenus.AddManageFileViewingStatsMenu( self, manage_menu, [ self._current_media ] )
+             
+             ClientGUIMenus.AppendMenu( menu, manage_menu, 'manage' )
+             
+             local_file_service_keys = ClientMedia.GetLocalFileServiceKeys( ( self._current_media, ) )
+             
+             ( local_duplicable_to_file_service_keys, local_moveable_from_and_to_file_service_keys, local_mergable_from_and_to_file_service_keys ) = ClientGUIMediaSimpleActions.GetLocalFileActionServiceKeys( ( self._current_media, ) )
+             

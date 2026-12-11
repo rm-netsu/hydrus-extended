@@ -1,0 +1,118 @@
+# Hydrus Extended — WTFPL
+
+"""Static regression tests for the Qt call sites in hx.ui (no Qt needed).
+
+0.1.3 background: PySide6's ``QPlainTextEdit.setWordWrapMode`` takes a
+``QTextOption.WrapMode`` enum, not a bool -- ``setWordWrapMode( True )``
+raised a TypeError the moment the first-run disclaimer panel was built,
+so the disclaimer/about dialogs never appeared.
+
+The hx.ui modules cannot be imported outside a full hydrus+Qt install,
+so these tests read the sources directly and check the risky patterns.
+"""
+
+import pathlib
+import re
+import unittest
+
+
+_UI_DIR = pathlib.Path( __file__ ).parent.parent / 'ui'
+
+_UI_SOURCES = {
+    path.name: path.read_text( encoding = 'utf-8' )
+    for path in sorted( _UI_DIR.glob( '*.py' ) )
+    if path.name != '__init__.py'
+}
+
+
+class TestUISources( unittest.TestCase ):
+
+    def test_ui_sources_found( self ):
+
+        self.assertGreater( len( _UI_SOURCES ), 0, 'no hx.ui sources found next to hx/tests' )
+
+
+    def test_set_word_wrap_mode_takes_an_enum( self ):
+
+        # 0.1.3 regression: setWordWrapMode( True ) crashed the disclaimer
+
+        pattern = re.compile( r'setWordWrapMode\(\s*([^()]*?)\s*\)' )
+
+        hits = 0
+
+        for ( filename, source ) in _UI_SOURCES.items():
+
+            for match in pattern.finditer( source ):
+
+                hits += 1
+
+                argument = match.group( 1 )
+
+                self.assertTrue(
+                    argument.startswith( 'QG.QTextOption.WrapMode.' ),
+                    f"{filename}: setWordWrapMode needs a QTextOption.WrapMode value, got: '{argument}'"
+                )
+
+        self.assertGreater( hits, 0, 'expected at least one setWordWrapMode call in hx.ui' )
+
+
+    def test_qtgui_imported_where_used( self ):
+
+        for ( filename, source ) in _UI_SOURCES.items():
+
+            if 'QG.' in source:
+
+                self.assertIn(
+                    'from qtpy import QtGui as QG',
+                    source,
+                    f'{filename}: uses QG but never imports QtGui from qtpy'
+                )
+
+
+    def test_every_hx_dialog_frame_key_is_registered_before_use( self ):
+
+        # 0.1.3 regression: unknown frame keys made hydrus print
+        # 'Could not find hx_..._dialog in the frame locations options!'
+
+        source = _UI_SOURCES[ 'HXUIActions.py' ]
+
+        # the funnel seeds the frame location before opening the dialog
+
+        funnel = source.split( 'def _LaunchNullipotentDialog' )[1].split( '\ndef ' )[0]
+
+        self.assertIn( '_EnsureFrameLocationRegistered( frame_key )', funnel )
+
+        # and DialogNullipotent is only ever created inside the funnel,
+        # so every hx dialog passes the seeding
+
+        for block in source.split( '\ndef ' ):
+
+            if block.startswith( '_LaunchNullipotentDialog' ):
+
+                continue
+
+            self.assertNotIn(
+                'DialogNullipotent( win',
+                block,
+                'a dialog was opened outside _LaunchNullipotentDialog (no frame-location seeding)'
+            )
+
+        # every '_dialog' frame key literal must reach the funnel
+
+        for match in re.finditer( r"'(hx_[a-z_]+_dialog)'", source ):
+
+            frame_key = match.group( 1 )
+
+            owners = [ b for b in source.split( '\ndef ' ) if f"'{frame_key}'" in b ]
+
+            self.assertTrue( owners, f"frame key '{frame_key}' not found in any function" )
+
+            self.assertTrue(
+                any( ( '_LaunchNullipotentDialog' in b ) or ( 'ShowTextDialog' in b ) for b in owners ),
+                f"frame key '{frame_key}' does not reach _LaunchNullipotentDialog"
+            )
+
+
+if __name__ == '__main__':
+
+    unittest.main()

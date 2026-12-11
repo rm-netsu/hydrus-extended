@@ -1,0 +1,55 @@
+# Hydrus Extended -- client controller hooks
+#
+# Part of the thin-fork patch layer over upstream hydrus (v698).
+# Applies to: hydrus/client/ClientController.py
+# Purpose: start the ext-service manager once the client db is up; stop it first on shutdown
+#
+# This patch only adds a guarded hook into `hx` (Hydrus Extended). All
+# logic lives in the hx/ package; every hook is wrapped so a failure
+# inside the extension can never break the vanilla client.
+--- a/hydrus/client/ClientController.py
++++ b/hydrus/client/ClientController.py
+@@ -1552,16 +1552,21 @@
+         self.favourite_search_manager = favourite_search_manager
+         
+         #
+         
+         self._managers[ 'undo' ] = ClientManagers.UndoManager( self )
+         
+         self.sub( self, 'ToClipboard', 'clipboard' )
+         
++        # added by Hydrus Extended -- ext-services start once the client db is up
++        import hx
++        
++        hx.HXHooks.ControllerModelInitialised( self )
++        
+     
+     def InitView( self ):
+         
+         if self.options[ 'password' ] is not None:
+             
+             self.frame_splash_status.SetText( 'waiting for password' )
+             
+             def qt_code_password():
+@@ -2367,16 +2372,21 @@
+             self.services_manager.RefreshServices()
+             
+         
+         self.RestartClientServerServices()
+         
+     
+     def ShutdownModel( self ):
+         
++        # added by Hydrus Extended -- stop the ext-service databases first
++        import hx
++        
++        hx.HXHooks.ControllerShutdownBeginning( self )
++        
+         self.frame_splash_status.SetText( 'saving and exiting objects' )
+         
+         if self.thumbnails_cache is not None:
+             
+             self.thumbnails_cache.shutdown()
+             
+         
+         if self._is_booted:

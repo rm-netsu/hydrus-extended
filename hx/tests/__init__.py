@@ -1,0 +1,35 @@
+# Hydrus Extended — WTFPL
+
+"""Unit tests for the Hydrus Extended layer.
+
+Run from the assembled tree (or the fork repo) with:
+
+    python -m unittest discover hx/tests -v
+
+Most tests are pure stdlib; test_kveditors runs the Qt value editors
+headless and skips itself when Qt is not installed.
+"""
+
+import unittest
+
+
+def GetSuite():
+
+    loader = unittest.TestLoader()
+
+    from hx.tests import test_kvtypes
+    from hx.tests import test_kvstorage
+    from hx.tests import test_kvsearch
+    from hx.tests import test_framework
+    from hx.tests import test_kvservice
+    from hx.tests import test_hooks
+    from hx.tests import test_uisource
+    from hx.tests import test_kveditors
+
+    suite = unittest.TestSuite()
+
+    for module in ( test_kvtypes, test_kvstorage, test_kvsearch, test_framework, test_kvservice, test_hooks, test_uisource, test_kveditors ):
+
+        suite.addTests( loader.loadTestsFromModule( module ) )
+
+    return suite

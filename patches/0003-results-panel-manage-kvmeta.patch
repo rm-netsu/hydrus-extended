@@ -1,0 +1,33 @@
+# Hydrus Extended -- kvmeta entry in the thumbnail panel manage menu
+#
+# Part of the thin-fork patch layer over upstream hydrus (v698).
+# Applies to: hydrus/client/gui/pages/ClientGUIMediaResultsPanelThumbnails.py
+# Purpose: "manage -> key-value metadata (KVMeta)" for the current selection
+#
+# This patch only adds a guarded hook into `hx` (Hydrus Extended). All
+# logic lives in the hx/ package; every hook is wrapped so a failure
+# inside the extension can never break the vanilla client.
+--- a/hydrus/client/gui/pages/ClientGUIMediaResultsPanelThumbnails.py
++++ b/hydrus/client/gui/pages/ClientGUIMediaResultsPanelThumbnails.py
+@@ -1121,16 +1121,21 @@
+                 notes_str = '{} ({})'.format( notes_str, HydrusNumbers.ToHumanInt( num_notes ) )
+                 
+             
+             ClientGUIMenus.AppendMenuItem( manage_menu, notes_str, 'Manage notes for the focused file.', self._ManageNotes )
+             
+             ClientGUIMenus.AppendMenuItem( manage_menu, 'times', 'Edit the timestamps for your files.', self._ManageTimestamps )
+             ClientGUIMenus.AppendMenuItem( manage_menu, 'force filetype', 'Force your files to appear as a different filetype.', ClientGUIMediaModalActions.SetFilesForcedFiletypes, self, self._selected_media )
+             
++            # added by Hydrus Extended -- manage kv metadata for the selection
++            import hx
++            
++            ClientGUIMenus.AppendMenuItem( manage_menu, 'key-value metadata (KVMeta)', 'Manage the extended key-value metadata for the selected files.', hx.HXHooks.LaunchManageKVMetaDialog, self, self._selected_media )
++            
+             if self._HasFocusSingleton():
+                 
+                 media_result = self._GetFocusSingleton().GetMediaResult()
+                 
+                 ClientGUIMediaMenus.AddDuplicatesMenu( self, self, manage_menu, self._location_context, media_result, num_selected, collections_selected )
+                 
+             
+             regen_menu = ClientGUIMenus.GenerateMenu( manage_menu )

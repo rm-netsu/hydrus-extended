@@ -1,0 +1,76 @@
+# Hydrus Extended -- extended menubar menu + window title
+#
+# Part of the thin-fork patch layer over upstream hydrus (v698).
+# Applies to: hydrus/client/gui/ClientGUI.py
+# Purpose: add the "extended" menu (kvmeta browser, services, about, disclaimer) and set the Extended window title / first-run disclaimer
+#
+# This patch only adds a guarded hook into `hx` (Hydrus Extended). All
+# logic lives in the hx/ package; every hook is wrapped so a failure
+# inside the extension can never break the vanilla client.
+--- a/hydrus/client/gui/ClientGUI.py
++++ b/hydrus/client/gui/ClientGUI.py
+@@ -98,17 +98,17 @@
+ from hydrus.client.importing.options import ImportOptionsContainer
+ from hydrus.client.media import ClientMediaResult
+ from hydrus.client.media import ClientMediaResultAPI
+ from hydrus.client.metadata import ClientContentUpdates
+ from hydrus.client.metadata import ClientTags
+ from hydrus.client.networking import ClientNetworkingFunctions
+ from hydrus.client.parsing import ClientParsing
+ 
+-MENU_ORDER = [ 'file', 'undo', 'pages', 'database', 'network', 'services', 'tags', 'pending', 'help' ]
++MENU_ORDER = [ 'file', 'undo', 'pages', 'database', 'network', 'services', 'tags', 'pending', 'extended', 'help' ]
+ 
+ def CrashTheProgram( win: QW.QWidget ):
+     
+     def crashtime_nice():
+         
+         os.abort()
+         
+     
+@@ -648,16 +648,21 @@
+         
+         ClientGUITopLevelWindows.SetInitialTLWSizeAndPosition( self, self._frame_key )
+         
+         self._pre_minimise_window_state = self.windowState()
+         self._last_systray_hide_happened_because_of_main_gui_minimise = False
+         
+         self._InitialiseMenubar()
+         
++        # added by Hydrus Extended -- window title + first-run disclaimer
++        import hx
++        
++        hx.HXHooks.MainFrameInitialised( self )
++        
+         self._RefreshStatusBar()
+         
+         self._bandwidth_repeating_job = self._controller.CallRepeatingQtSafe( self, 1.0, 1.0, 'repeating bandwidth status update', self.REPEATINGBandwidth )
+         
+         self._page_update_repeating_job = self._controller.CallRepeatingQtSafe( self, 0.25, 0.25, 'repeating page update', self.REPEATINGPageUpdate )
+         
+         self._clipboard_watcher_repeating_job = None
+         
+@@ -2417,16 +2422,23 @@
+             
+             if name == 'database':
+                 
+                 ( menu, label ) = self._InitialiseMenuInfoDatabase()
+                 
+                 self.ReplaceMenu( name, menu, label )
+                 
+                 self._menu_updater_database.update()
++                
++            elif name == 'extended':
++                
++                # added by Hydrus Extended -- builds the 'extended' menubar menu
++                import hx
++                
++                hx.HXHooks.InitialiseMenubarExtended( self )
+                 
+             elif name == 'file':
+                 
+                 ( menu, label ) = self._InitialiseMenuInfoFile()
+                 
+                 self.ReplaceMenu( name, menu, label )
+                 
+                 self._menu_updater_file.update()

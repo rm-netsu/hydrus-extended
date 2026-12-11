@@ -1,0 +1,34 @@
+# Hydrus Extended -- autocomplete suggestions hook (hx.kvmeta:)
+#
+# Part of the thin-fork patch layer over upstream hydrus (v698).
+# Applies to: hydrus/client/db/ClientDB.py
+# Purpose: suggest existing KVMeta keys as 'hx.kvmeta:<key>' predicates in the
+# empty-input system predicate list of the autocomplete
+#
+# This patch only adds a guarded hook into `hx` (Hydrus Extended). All
+# logic lives in the hx/ package; every hook is wrapped so a failure
+# inside the extension can never break the vanilla client.
+--- a/hydrus/client/db/ClientDB.py
++++ b/hydrus/client/db/ClientDB.py
+@@ -1997,16 +1997,21 @@
+             else:
+                 
+                 return ( 5, s.ToString() )
+                 
+             
+         
+         predicates.sort( key = sys_preds_key )
+         
++        # added by Hydrus Extended -- suggest existing kvmeta keys as 'hx.kvmeta:' predicates
++        import hx
++        
++        predicates.extend( hx.HXHooks.GetKVMetaFileSystemPredicates() )
++        
+         return predicates
+         
+     
+     def _GetNumsPending( self ):
+         
+         services = self.modules_services.GetServices( ( HC.TAG_REPOSITORY, HC.FILE_REPOSITORY, HC.IPFS ) )
+         
+         pendings = {}

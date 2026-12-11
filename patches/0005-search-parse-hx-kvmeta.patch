@@ -1,0 +1,42 @@
+# Hydrus Extended -- system predicate parse hook (hx.kvmeta:)
+#
+# Part of the thin-fork patch layer over upstream hydrus (v698).
+# Applies to: hydrus/client/search/ClientSearchParseSystemPredicates.py
+# Purpose: the system-predicate parser funnel: try 'hx.kvmeta:' predicates
+# (Hydrus Extended KVMeta key/value search) before the normal grammar
+#
+# This patch only adds a guarded hook into `hx` (Hydrus Extended). All
+# logic lives in the hx/ package; every hook is wrapped so a failure
+# inside the extension can never break the vanilla client.
+--- a/hydrus/client/search/ClientSearchParseSystemPredicates.py
++++ b/hydrus/client/search/ClientSearchParseSystemPredicates.py
+@@ -338,18 +338,29 @@
+     SystemPredicateParser.Predicate.TAG_ADVANCED_EXCLUSIVE : lambda o, v, u: ClientSearchPredicate.Predicate( ClientSearchPredicate.PREDICATE_TYPE_SYSTEM_TAG_ADVANCED, ( o[0], o[1], o[2], v ), inclusive = False ),
+     SystemPredicateParser.Predicate.RATING_ADVANCED : lambda o, v, u: ClientSearchPredicate.Predicate( ClientSearchPredicate.PREDICATE_TYPE_SYSTEM_RATING_ADVANCED, v ),
+ }
+ 
+ def ParseSystemPredicateStringsToPredicates( system_predicate_strings: collections.abc.Collection[ str ], discard_failures = False ) -> list[ ClientSearchPredicate.Predicate ]:
+     
+     system_predicates = []
+     
++    # added by Hydrus Extended -- 'hx.kvmeta:' predicates parse through this funnel first
++    import hx
++    
+     for s in system_predicate_strings:
+         
++        hx_predicate = hx.HXHooks.ParseKVMetaPredicateString( s )
++        
++        if hx_predicate is not None:
++            
++            system_predicates.append( hx_predicate )
++            
++            continue
++        
+         try:
+             
+             ( ext_pred_type, operator, value, unit ) = SystemPredicateParser.parse_system_predicate( s )
+             
+             if ext_pred_type not in pred_generators:
+                 
+                 raise HydrusExceptions.BadRequestException( 'Sorry, do not know how to parse "{}" yet!'.format( s ) )
+                 

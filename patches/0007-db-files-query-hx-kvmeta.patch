@@ -1,0 +1,41 @@
+# Hydrus Extended -- file query filter hook (hx.kvmeta:)
+#
+# Part of the thin-fork patch layer over upstream hydrus (v698).
+# Applies to: hydrus/client/db/ClientDBFilesQuery.py
+# Purpose: apply 'hx.kvmeta:' predicates at the end of GetHashIdsFromQuery,
+# after the file-info rounds and before sort/limit; covers page searches,
+# OR sub-predicates (recursive), the client api and duplicate searches
+#
+# This patch only adds a guarded hook into `hx` (Hydrus Extended). All
+# logic lives in the hx/ package; every hook is wrapped so a failure
+# inside the extension can never break the vanilla client.
+--- a/hydrus/client/db/ClientDBFilesQuery.py
++++ b/hydrus/client/db/ClientDBFilesQuery.py
+@@ -1914,16 +1914,27 @@
+         
+         if job_status.IsCancelled():
+             
+             return []
+             
+         
+         #
+         
++        # added by Hydrus Extended -- apply 'hx.kvmeta:' predicates (key-value metadata)
++        import hx
++        
++        query_hash_ids = hx.HXHooks.FilterHashIdsByKVMeta( self, file_search_context, query_hash_ids )
++        
++        if job_status.IsCancelled():
++            
++            return []
++            
++        #
++        
+         query_hash_ids = list( query_hash_ids )
+         
+         #
+         
+         we_are_applying_limit = system_limit is not None and system_limit < len( query_hash_ids )
+         
+         if we_are_applying_limit and limit_sort_by is not None and sort_by is None:
+             

@@ -1,0 +1,38 @@
+# Hydrus Extended -- predicate media-result test hook (hx.kvmeta:)
+#
+# Part of the thin-fork patch layer over upstream hydrus (v698).
+# Applies to: hydrus/client/search/ClientSearchPredicate.py
+# Purpose: let 'hx.kvmeta:' label predicates test a media result (metadata
+# conditionals and friends); anything else still raises as before
+#
+# This patch only adds a guarded hook into `hx` (Hydrus Extended). All
+# logic lives in the hx/ package; every hook is wrapped so a failure
+# inside the extension can never break the vanilla client.
+--- a/hydrus/client/search/ClientSearchPredicate.py
++++ b/hydrus/client/search/ClientSearchPredicate.py
+@@ -2053,16 +2053,25 @@
+         elif self._predicate_type == PREDICATE_TYPE_OR_CONTAINER:
+             
+             predicates = self._value
+             
+             return True in ( predicate.TestMediaResult( media_result ) for predicate in predicates )
+             
+         else:
+             
++            # added by Hydrus Extended -- 'hx.kvmeta:' label predicates test their file's stored value
++            import hx
++            
++            hx_result = hx.HXHooks.TestKVMetaPredicateOnMediaResult( self, media_result )
++            
++            if hx_result is not None:
++                
++                return hx_result
++                
+             raise NotImplementedError( f'The given predicate, "{self.ToString()}", cannot test a media result! You should not be able to get into this situation, so please contact hydev with details.' )
+             
+         
+         return False
+         
+     
+     def _ToString( self, with_count: bool = True, render_for_user: bool = False, or_under_construction: bool = False, for_parsable_export: bool = False ) -> str:
+         

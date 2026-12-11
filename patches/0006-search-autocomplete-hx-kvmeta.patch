@@ -1,0 +1,38 @@
+# Hydrus Extended -- autocomplete hx.kvmeta: hook
+#
+# Part of the thin-fork patch layer over upstream hydrus (v698).
+# Applies to: hydrus/client/search/ClientSearchAutocomplete.py
+# Purpose: treat 'hx.kvmeta:' search text like possible system predicates, so
+# the autocomplete parses them and offers them on enter
+#
+# This patch only adds a guarded hook into `hx` (Hydrus Extended). All
+# logic lives in the hx/ package; every hook is wrapped so a failure
+# inside the extension can never break the vanilla client.
+--- a/hydrus/client/search/ClientSearchAutocomplete.py
++++ b/hydrus/client/search/ClientSearchAutocomplete.py
+@@ -422,17 +422,24 @@
+             results = []
+             
+         
+         return results
+         
+     
+     def IsPossibleSystemPredicate( self ):
+         
+-        return self.raw_input.startswith( 'system:' )
++        if self.raw_input.startswith( 'system:' ):
++            
++            return True
++            
++        # added by Hydrus Extended -- 'hx.kvmeta:' predicates ride along with system ones
++        import hx
++        
++        return hx.HXHooks.IsKVMetaPredicateText( self.raw_input )
+         
+     
+     def IsValidSystemPredicate( self ):
+         
+         if self.IsPossibleSystemPredicate():
+             
+             try:
+                 
