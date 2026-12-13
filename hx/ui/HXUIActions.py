@@ -9,6 +9,7 @@ menu. Everything here runs on the qt gui thread.
 from qtpy import QtGui as QG
 from qtpy import QtWidgets as QW
 
+from hydrus.core import HydrusConstants as HC
 from hydrus.client import ClientConstants as CC
 from hydrus.client import ClientGlobals as CG
 from hydrus.client.gui import ClientGUIDialogsMessage
@@ -50,12 +51,36 @@ def _GetKVMetaOrShowError( win ):
     return kvmeta
 
 
+def _GetTagWikiOrShowError( win ):
+
+    manager = _GetManager()
+
+    if manager is None:
+
+        ClientGUIDialogsMessage.ShowWarning( win, 'Hydrus Extended is not running (the manager did not start this session). See the log for details.' )
+
+        return None
+
+    tagwiki = manager.GetTagWiki()
+
+    if tagwiki is None:
+
+        error = manager.GetServiceErrors().get( 'tagwiki', 'unknown error' )
+
+        ClientGUIDialogsMessage.ShowWarning( win, f'The tagwiki service is not available this session: {error}' )
+
+        return None
+
+    return tagwiki
+
+
 # --- menubar / frame integration ---
 
 def BuildMenubarMenu( frame ) -> None:
 
     menu = ClientGUIMenus.GenerateMenu( frame )
 
+    ClientGUIMenus.AppendMenuItem( menu, 'tagwiki browser', 'Browse and maintain the tag wiki -- one markdown page per tag, per local tag domain.', LaunchTagWikiBrowser, frame )
     ClientGUIMenus.AppendMenuItem( menu, 'kvmeta browser', 'Browse, maintain, export and import all KVMeta keys and values.', LaunchKVMetaBrowser, frame )
     ClientGUIMenus.AppendMenuItem( menu, 'extended services', 'Review the installed ext-services and their versions.', LaunchServicesDialog, frame )
 
@@ -211,6 +236,86 @@ def LaunchKVMetaBrowser( win ) -> None:
         return HXDialogKVMetaBrowser.KVMetaBrowserPanel( dlg, kvmeta )
 
     _LaunchNullipotentDialog( win, 'kvmeta browser', 'hx_kvmeta_browser_dialog', factory )
+
+
+def LaunchTagWikiBrowser( win ) -> None:
+
+    tagwiki = _GetTagWikiOrShowError( win )
+
+    if tagwiki is None:
+
+        return
+
+    from hx.ui import HXDialogTagWikiBrowser
+
+    def factory( dlg ):
+
+        return HXDialogTagWikiBrowser.TagWikiBrowserPanel( dlg, tagwiki )
+
+    _LaunchNullipotentDialog( win, 'tagwiki browser', 'hx_tagwiki_browser_dialog', factory )
+
+
+def LaunchTagWikiPage( win, tag, tag_service_key = None ) -> None:
+
+    """Open the wiki page dialog for one tag (creating it if needed)."""
+
+    tagwiki = _GetTagWikiOrShowError( win )
+
+    if tagwiki is None:
+
+        return
+
+    if tag is None:
+
+        tag = ''
+
+    # clean the tag the hydrus way where possible, so 'Species:Dog' and
+    # 'species:dog' land on the same page
+
+    try:
+
+        from hydrus.core import HydrusTags
+
+        tag = HydrusTags.CleanTag( tag )
+
+    except Exception:
+
+        pass
+
+    from hx.ui import HXDialogTagWikiPage
+
+    def factory( dlg ):
+
+        return HXDialogTagWikiPage.TagWikiPagePanel( dlg, tagwiki, tag, tag_service_key = tag_service_key )
+
+    display_tag = tag if tag else 'new page'
+
+    _LaunchNullipotentDialog( win, f'tag wiki -- {display_tag}', 'hx_tagwiki_page_dialog', factory )
+
+
+def AddTagWikiMenuItems( listbox, menu, tag ) -> None:
+
+    """Called from HXHooks while a tag listbox context menu is built:
+    add the tagwiki entry for the single selected tag."""
+
+    if not tag:
+
+        return
+
+    try:
+
+        ClientGUIMenus.AppendMenuItem(
+            menu,
+            'tag wiki' + HC.UNICODE_ELLIPSIS,
+            f"Open the TagWiki page for '{tag}' (view, edit or create it).",
+            LaunchTagWikiPage,
+            listbox,
+            tag
+        )
+
+    except Exception:
+
+        pass # must never break the tag context menu
 
 
 def LaunchServicesDialog( win ) -> None:

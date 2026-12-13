@@ -37,6 +37,24 @@ RESERVED_KEY_PREFIXES = ( 'hx.', )
 # how many hashes a single write job may touch before it is split
 KV_WRITE_BATCH_SIZE = 512
 
+# --- tagwiki limits (0.1.0) ---
+
+# a wiki page is bound to ( tag, tag service key ); tags are cleaned
+# lowercase 'namespace:subtag' strings, service keys are the local tag
+# domain (local tag service) keys
+TAGWIKI_MAX_TAG_LENGTH = 1024
+TAGWIKI_MAX_SERVICE_KEY_BYTES = 64
+
+TAGWIKI_MAX_TITLE_LENGTH = 512
+TAGWIKI_MAX_OTHER_NAME_LENGTH = 256
+TAGWIKI_MAX_OTHER_NAMES = 64
+
+# utf-8 byte length cap for one markdown body
+TAGWIKI_MAX_BODY_BYTES = 1048576
+
+# safety cap for search results / list widgets
+TAGWIKI_SEARCH_LIMIT = 1000
+
 # sqlite pragmas used for all ext-service connections
 SQLITE_PRAGMAS = (
     ( 'journal_mode', 'WAL' ),

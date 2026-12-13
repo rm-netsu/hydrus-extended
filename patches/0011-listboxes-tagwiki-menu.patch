@@ -1,0 +1,33 @@
+# Hydrus Extended -- tagwiki entry in tag context menus
+#
+# Part of the thin-fork patch layer over upstream hydrus (v698).
+# Applies to: hydrus/client/gui/lists/ClientGUIListBoxes.py
+# Purpose: 'tag wiki' item for the single selected tag in every tag listbox context menu (autocomplete dropdowns, manage tags, hover frames, ...)
+#
+# This patch only adds a guarded hook into `hx` (Hydrus Extended). All
+# logic lives in the hx/ package; every hook is wrapped so a failure
+# inside the extension can never break the vanilla client.
+--- a/hydrus/client/gui/lists/ClientGUIListBoxes.py
++++ b/hydrus/client/gui/lists/ClientGUIListBoxes.py
+@@ -4228,16 +4228,21 @@
+         #
+         
+         if len( selected_actual_tags ) == 1:
+             
+             ( selected_actual_tag, ) = selected_actual_tags
+             
+             AddTagFavouritesMenu( self, menu, selected_actual_tag )
+             
++            # added by Hydrus Extended -- tagwiki entry for this tag
++            import hx
++            
++            hx.HXHooks.AddTagWikiMenuItems( self, menu, selected_actual_tag )
++            
+         
+         #
+         
+         self.AddAdditionalMenuItems( menu )
+         
+         if len( selected_actual_tags ) > 0:
+             
+             def regen_tags():

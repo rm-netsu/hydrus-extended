@@ -3,7 +3,8 @@
 **Hydrus Extended** is a "thin fork" of the [hydrus network](https://github.com/hydrusnetwork/hydrus)
 client: a portable layer of patches on top of the official upstream
 release (v698) that adds an extensible **ext-services** system. The first
-service is **KVMeta**: arbitrary "key → typed value" metadata for files.
+services are **KVMeta**: arbitrary "key → typed value" metadata for files,
+and **TagWiki**: e621-style wiki pages for tags.
 
 > ⚠️ **Disclaimer.** This is an unofficial, third-party tool for internal
 > use, provided "as is", without warranty. The repository author is
@@ -45,6 +46,7 @@ service is **KVMeta**: arbitrary "key → typed value" metadata for files.
 | `0008` | `hydrus/client/db/ClientDB.py` | suggest existing KVMeta keys in the empty-input autocomplete list |
 | `0009` | `hydrus/client/search/ClientSearchPredicate.py` | let `hx.kvmeta:` predicates test a media result |
 | `0010` | `hydrus/client/networking/api/ClientLocalServerCore.py` | route `hx.kvmeta:` API search strings through the system-predicate parser |
+| `0011` | `hydrus/client/gui/lists/ClientGUIListBoxes.py` | "tag wiki…" item for the selected tag in every tag listbox context menu |
 
 ## The KVMeta service
 
@@ -102,6 +104,91 @@ means midnight UTC of that day — use `>=` / `<` for whole-day ranges).
 With an empty search box the autocomplete lists your existing keys as
 ready-to-click `hx.kvmeta:<key>` predicates.
 
+## The TagWiki service
+
+e621-style wiki pages for tags. Every page is a small markdown document
+(title, other names / aliases, body) **bound to one local tag domain** —
+in v698 the local tag domains are the local tag services ("my tags",
+"downloader tags", ...), so the same tag can carry different wiki
+content per domain (e.g. a curated page in "my tags" and a raw,
+auto-collected one in "downloader tags").
+
+Database: `db/tagwiki.ext-service.db`, schema v1:
+
+- one row per `( tag, tag_service_key )` — the *binding* is the pair;
+- `tag`: cleaned lowercase `namespace:subtag` (validated, ≤ 1024 chars);
+- `title`: optional display title (≤ 512 chars);
+- `other_names`: up to 64 aliases (comma-separated in the ui, stored as
+  a JSON array, case-insensitively deduplicated);
+- `body`: markdown, ≤ 1 MiB utf-8;
+- `created` / `modified` unix timestamps (created survives updates).
+
+Search matches a substring over tag, title, other names **and** body,
+with SQL `LIKE` wildcards escaped (`%` / `_` in the query are literal).
+JSON export/import follows the same `*.ext-service.db is not in hydrus'
+backups` rules as KVMeta; "purge orphaned pages" removes pages whose
+tag domain was deleted (checked against the live services manager).
+
+### Blocks derived from the main tag system (0.2.0)
+
+The page dialog's **view** tab appends what the client itself knows
+about the tag — even when the tag has no wiki page yet (opening such a
+tag now stays on the view tab so this is immediately visible):
+
+- **The following tags are aliased to this tag:** the tag's sibling
+  chain (tags > siblings) minus the tag itself — every tag that
+  collapses onto the same ideal tag;
+- **This tag implicates:** the tag's parents (tags > parents);
+- **The following tags implicate this tag:** the tag's children;
+- **recent files with this tag (N, newest first):** up to 12 thumbnails
+  of the newest files that carry the tag (all local file domains,
+  newest first, `12+` when the search hit the cap).
+
+The relations are read per tag domain — the same tag can have different
+siblings/parents per service — and refresh on every domain switch.
+Everything is one rich-text document, so it all scrolls *inside* the
+view pane. Links: a tag link opens that tag's wiki page, a thumbnail
+opens the file in a new page, "show them all in a new page" opens a
+search page for the tag (same tag domain), and normal http(s) links in
+the body still open in your browser.
+
+The markdown itself is rendered by Qt's built-in engine
+(`QTextBrowser.setMarkdown`, GitHub-ish dialect — headings, bold/
+italic, lists, links, quotes, code blocks, rules, inline `file://`
+images); links open in your browser. No new dependencies.
+
+### Body markup: tag links and embedded thumbnails (0.3.0)
+
+The page body itself can reference other tags and files:
+
+| you write | you get |
+|---|---|
+| `[[species:dog]]` | a link to that tag's wiki page |
+| `[[character:jane harker\|Jane]]` | …with your own display text |
+| `id:123` | an inline thumbnail of that file (by hash id) |
+| `sha256:<64 hex chars>` | ditto, by sha256 hash |
+| `kvmeta:art.source:deviantart` | ditto, the newest file whose kvmeta `art.source` equals `deviantart` |
+
+Details:
+
+- clicking a tag link opens that tag's wiki page (same tag domain);
+  clicking an embedded thumbnail opens the file in a new page;
+- several files matching one `kvmeta:` lookup → the newest import wins
+  (ties: lowest hash, deterministic); a ref matching no file renders a
+  small `[file not found: …]` chip instead;
+- an unquoted kvmeta value runs to the next whitespace (sentence
+  punctuation behind it is ignored); quote it (`kvmeta:k:"two words"`)
+  for spaces or a literal trailing dot;
+- tokens inside `` `inline code` `` or fenced code blocks stay literal;
+- the same token twice embeds once (one lookup); at most 64 distinct
+  embeds per page (the rest stay literal);
+- the embed boxes are pre-sized 96×96 and the thumbnails load async —
+  the layout never reflows when they arrive (the same reserved-box
+  trick as the recent-files row);
+- the **preview** tab shows live tag links but only `[file: …]` chips
+  for embeds (resolving thumbnails there would race the per-keystroke
+  re-render).
+
 ## UI (English, client style)
 
 - `manage → key-value metadata (KVMeta)` (file / selection context
@@ -120,11 +207,27 @@ ready-to-click `hx.kvmeta:<key>` predicates.
   distinct value count), key deletion, distinct value view (double
   click works too), hash copying, JSON export/import, orphaned entry
   cleanup;
+- **TagWiki** — right-click any tag (autocomplete dropdown, manage-tags
+  dialog, media hover frames, ...) → `tag wiki…`: the page dialog with
+  three tabs — **view** (rendered markdown + the tag-system blocks
+  described above + recent files with their thumbnails), **edit**
+  (title, comma-separated other names, markdown source,
+  `markdown help`) and **preview** (the unsaved edits rendered live). A
+  `tag domain` combo at the top binds the page to any of your local
+  tag domains (`*` marks domains that already have a page; switching
+  loads that binding; saving writes only the selected domain, other
+  bindings are untouched). A tag without a page opens on view (the
+  blocks show, "edit page" starts the page); a brand-new page dialog
+  (no tag yet) opens straight on the edit tab;
+- `extended → tagwiki browser`: all pages for one tag domain (or all
+  domains at once), filterable, with a rendered preview pane, page
+  creation / opening / multi-delete, JSON export/import and orphaned
+  page cleanup;
 - `extended → extended services`: overview of installed services and
   their versions;
 - `extended → about / disclaimer`.
 
-**Events.** A KVMeta change event is published after every write — open
+**Events.** A change event is published after every write — open
 dialogs refresh themselves automatically (marshalled to the gui thread
 via `CallAfterQtSafe`).
 
@@ -233,16 +336,38 @@ python tools/kvmeta_cli.py --db-dir db purge-orphans   # cleans entries for hash
 
 ## Version history
 
+- **0.3.0** — TagWiki: the page body gains wiki markup — `[[tag]]` /
+  `[[tag\|display]]` links between tags (routed to the target tag's wiki
+  page, live in view *and* preview) and embedded inline thumbnails by
+  `id:<hash id>`, `sha256:<hex>` or `kvmeta:<key>:<value>` (resolved
+  against the main db and the kvmeta service, newest match wins, async
+  thumbnails in pre-sized boxes, `[file not found]` chips for dead
+  refs, tokens in code spans stay literal).
+- **0.2.0** — TagWiki: the view tab gains e621-style blocks derived
+  from the main tag system — sibling aliases ("The following tags are
+  aliased to this tag:"), parent implications ("This tag implicates" /
+  "The following tags implicate this tag:") — plus a recent-files row
+  (up to 12 thumbnails, newest first, click-through to search pages);
+  all shown even for page-less tags; in-document links (tag → wiki
+  page, thumbnail → file page, http → browser). Fixed the view tab
+  slightly overflowing the dialog (no more spurious outer scrollbars;
+  the whole view, including the new blocks, scrolls inside the pane).
 - **0.1.0** — first release: the ext-service framework, the KVMeta
   service (typed values, manage dialog with per-type editors and a
   per-file view, browser, JSON export/import), `hx.kvmeta:` search
-  predicates, the CLI, the portable build.
+  predicates, the CLI, the portable build, and the TagWiki service
+  (per-tag markdown wiki pages bound to local tag domains, tag context
+  menu entry, page dialog with view/edit/preview, browser, JSON
+  export/import).
 
 ## Roadmap (ideas)
 
 - a KVMeta value column / overlay in the file browser;
 - automatic orphan cleanup on the `notify_new_physical_file_deletes`
   event;
+- TagWiki: auto-link `[[tag]]` mentions to other wiki pages, a wiki
+  page in the media viewer, bulk import from e621 wiki dumps, tag
+  counts next to the relation links;
 - more ext-services on top of the framework.
 
 ## License

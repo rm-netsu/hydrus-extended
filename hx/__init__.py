@@ -14,7 +14,8 @@ Layout:
     HXHooks        the exact entry points called by the upstream patches
     HXBootstrap    manager lifecycle: ext-service db worker + services
     framework/     db worker thread, service base class, versioning
-    services/      ext-services; kvmeta (key-value file metadata) in 0.1.0
+    services/      ext-services; kvmeta (key-value file metadata) and
+                   tagwiki (per-tag wiki pages) in 0.1.0
     ui/            Qt dialogs (uses hydrus gui helpers)
     tests/         stdlib unittest tests, runnable without Qt
 
@@ -23,7 +24,7 @@ Everything under `hx` intentionally imports nothing heavy at module scope:
 """
 
 HX_NAME = 'Hydrus Extended'
-HX_VERSION = '0.1.0'
+HX_VERSION = '0.3.0'
 
 # filled in by build.py at assemble time (kept as a normal module so a
 # source checkout of the fork still works without a build step)

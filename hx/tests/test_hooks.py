@@ -40,7 +40,7 @@ class TestHooks( unittest.TestCase ):
 
         ui_actions = types.ModuleType( 'HXUIActions' )
 
-        for action in ( 'MainFrameReady', 'BuildMenubarMenu', 'LaunchManageKVMetaDialog' ):
+        for action in ( 'MainFrameReady', 'BuildMenubarMenu', 'LaunchManageKVMetaDialog', 'AddTagWikiMenuItems' ):
 
             def callback( *args, _action = action ):
 
@@ -127,6 +127,37 @@ class TestHooks( unittest.TestCase ):
 
         self.assertEqual( calls, [ ( 'LaunchManageKVMetaDialog', ( self._frame, medias ) ) ] )
         self._AssertSilent( output )
+
+    def test_add_tag_wiki_menu_items( self ):
+
+        # the tag listbox context menu hook (patch 0011) must forward
+        # ( listbox, menu, tag ) -- wrong arity would silently kill the
+        # 'tag wiki' menu item on every right-click
+
+        listbox = object()
+        menu = object()
+        tag = 'species:dog'
+
+        ( calls, start, shutdown, result, output ) = self._RunHook( HXHooks.AddTagWikiMenuItems, listbox, menu, tag )
+
+        self.assertEqual( calls, [ ( 'AddTagWikiMenuItems', ( listbox, menu, tag ) ) ] )
+        self._AssertSilent( output )
+
+    def test_add_tag_wiki_menu_items_error_is_swallowed( self ):
+
+        calls = []
+        output = io.StringIO()
+
+        with (
+            mock.patch.dict( sys.modules, { 'hx.ui' : self._MakeUIStub( calls, raise_on = 'AddTagWikiMenuItems' ) } ),
+            contextlib.redirect_stdout( output )
+        ):
+
+            result = HXHooks.AddTagWikiMenuItems( object(), object(), 'tag' )
+
+        self.assertIsNone( result )
+        self.assertEqual( calls, [] )
+        self.assertIn( 'Hydrus Extended: error in tagwiki tag menu', output.getvalue() )
 
 
     def test_raising_action_never_escapes_the_hook( self ):

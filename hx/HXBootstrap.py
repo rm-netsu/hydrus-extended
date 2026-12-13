@@ -4,8 +4,8 @@
 
 Created once per client session from the ClientController hook. Owns:
   * the shared ext-service db worker thread,
-  * the set of running services (kvmeta in 0.1.0),
-  * the kvmeta change listeners (gui refresh),
+  * the set of running services (kvmeta, tagwiki in 0.1.0),
+  * the per-service change listeners (gui refresh),
   * small global flags in the framework db (disclaimer accepted, ...).
 
 The framework db itself (`hx.ext-service.db`) stores the service registry
@@ -70,7 +70,7 @@ class HXManager:
         self._services: dict[ str, object ] = {}
         self._service_errors: dict[ str, str ] = {}
 
-        self._kvmeta_listeners: list = []
+        self._service_listeners: dict[ str, list ] = {}
         self._listeners_lock = threading.Lock()
 
         self._started = False
@@ -180,6 +180,10 @@ class HXManager:
 
         return self._services.get( 'kvmeta', None )
 
+    def GetTagWiki( self ):
+
+        return self._services.get( 'tagwiki', None )
+
     def GetServiceNames( self ) -> list:
 
         return sorted( self._services.keys() )
@@ -241,33 +245,37 @@ class HXManager:
 
             print( f'Hydrus Extended: could not write flag {key!r}: {e}' )
 
-    # --- kvmeta change events ---
+    # --- service change events ---
 
-    def AddKVMetaListener( self, listener ) -> None:
+    def AddServiceListener( self, service_name: str, listener ) -> None:
 
-        """listener( hashes_or_None ) -- called on the qt gui thread."""
-
-        with self._listeners_lock:
-
-            if listener not in self._kvmeta_listeners:
-
-                self._kvmeta_listeners.append( listener )
-
-    def RemoveKVMetaListener( self, listener ) -> None:
+        """listener( argument_or_None ) -- called on the qt gui thread."""
 
         with self._listeners_lock:
 
-            if listener in self._kvmeta_listeners:
+            listeners = self._service_listeners.setdefault( service_name, [] )
 
-                self._kvmeta_listeners.remove( listener )
+            if listener not in listeners:
 
-    def NotifyKVMetaChanged( self, hashes = None ) -> None:
+                listeners.append( listener )
+
+    def RemoveServiceListener( self, service_name: str, listener ) -> None:
+
+        with self._listeners_lock:
+
+            listeners = self._service_listeners.get( service_name )
+
+            if listeners is not None and listener in listeners:
+
+                listeners.remove( listener )
+
+    def NotifyServiceChanged( self, service_name: str, argument = None ) -> None:
 
         """Called from the db worker thread after successful writes."""
 
         with self._listeners_lock:
 
-            listeners = list( self._kvmeta_listeners )
+            listeners = list( self._service_listeners.get( service_name, [] ) )
 
         if not listeners:
 
@@ -285,11 +293,29 @@ class HXManager:
 
             try:
 
-                controller.CallAfterQtSafe( gui, listener, hashes )
+                controller.CallAfterQtSafe( gui, listener, argument )
 
             except Exception:
 
                 traceback.print_exc()
+
+    # --- kvmeta change events (thin wrappers over the generic ones) ---
+
+    def AddKVMetaListener( self, listener ) -> None:
+
+        """listener( hashes_or_None ) -- called on the qt gui thread."""
+
+        self.AddServiceListener( 'kvmeta', listener )
+
+    def RemoveKVMetaListener( self, listener ) -> None:
+
+        self.RemoveServiceListener( 'kvmeta', listener )
+
+    def NotifyKVMetaChanged( self, hashes = None ) -> None:
+
+        """Called from the db worker thread after successful writes."""
+
+        self.NotifyServiceChanged( 'kvmeta', hashes )
 
     # --- orphans ---
 
@@ -380,3 +406,14 @@ def GetKVMeta():
         return None
 
     return manager.GetKVMeta()
+
+
+def GetTagWiki():
+
+    manager = GetManager()
+
+    if manager is None:
+
+        return None
+
+    return manager.GetTagWiki()

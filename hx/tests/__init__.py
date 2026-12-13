@@ -22,13 +22,17 @@ def GetSuite():
     from hx.tests import test_kvsearch
     from hx.tests import test_framework
     from hx.tests import test_kvservice
+    from hx.tests import test_tagwiki_types
+    from hx.tests import test_tagwiki_storage
+    from hx.tests import test_tagwiki_service
+    from hx.tests import test_tagwiki_viewblocks
     from hx.tests import test_hooks
     from hx.tests import test_uisource
     from hx.tests import test_kveditors
 
     suite = unittest.TestSuite()
 
-    for module in ( test_kvtypes, test_kvstorage, test_kvsearch, test_framework, test_kvservice, test_hooks, test_uisource, test_kveditors ):
+    for module in ( test_kvtypes, test_kvstorage, test_kvsearch, test_framework, test_kvservice, test_tagwiki_types, test_tagwiki_storage, test_tagwiki_service, test_tagwiki_viewblocks, test_hooks, test_uisource, test_kveditors ):
 
         suite.addTests( loader.loadTestsFromModule( module ) )
 

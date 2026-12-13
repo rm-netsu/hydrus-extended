@@ -85,6 +85,25 @@ def LaunchManageKVMetaDialog( win, medias ) -> None:
     _SafeCall( 'manage kvmeta dialog', work )
 
 
+# --- hx.tagwiki: tag context menus ---
+
+def AddTagWikiMenuItems( listbox, menu, tag ) -> None:
+
+    """Patch hook (ClientGUIListBoxes.ListBoxTags.ShowMenuFromSignal):
+    add the tagwiki entry for the single selected tag to a tag listbox
+    context menu. Runs on the gui thread while the menu is being built,
+    so it must stay cheap and must never raise.
+    """
+
+    def work():
+
+        from hx.ui import HXUIActions
+
+        HXUIActions.AddTagWikiMenuItems( listbox, menu, tag )
+
+    _SafeCall( 'tagwiki tag menu', work )
+
+
 # --- hx.kvmeta: search predicates ---
 
 def IsKVMetaPredicateText( text ) -> bool:

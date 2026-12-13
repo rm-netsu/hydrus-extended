@@ -1,16 +1,18 @@
 {
-	"name": "Hydrus Extended",
-	"version": "0.1.0",
-	"description": "Thin fork layer (portable patch set) over upstream hydrus, adding the KVMeta key-value metadata service and friends.",
-	"license": "WTFPL",
-	"upstream": {
-		"repo": "https://github.com/hydrusnetwork/hydrus",
-		"tag": "v698",
-		"tarball_url": "https://codeload.github.com/hydrusnetwork/hydrus/tar.gz/refs/tags/v698",
-		"sha256": "74e2361151a12fc9cc6b34a5ef6c5a86f79d12abdf3b3c7b43ed9554528590e8",
-		"extract_dir": "hydrus-698"
-	},
-	"services": {
-		"kvmeta": "0.1.0"
-	}
+    "name": "Hydrus Extended",
+    "technical_name": "hydrus-extended",
+    "version": "0.3.0",
+    "description": "Thin fork layer (portable patch set) over upstream hydrus, adding ext-services: KVMeta (key-value file metadata) and TagWiki (per-tag wiki pages).",
+    "license": "WTFPL",
+    "upstream": {
+        "repo": "https://github.com/hydrusnetwork/hydrus",
+        "tag": "v698",
+        "tarball_url": "https://codeload.github.com/hydrusnetwork/hydrus/tar.gz/refs/tags/v698",
+        "sha256": "74e2361151a12fc9cc6b34a5ef6c5a86f79d12abdf3b3c7b43ed9554528590e8",
+        "extract_dir": "hydrus-698"
+    },
+    "services": {
+        "kvmeta": "0.1.0",
+        "tagwiki": "0.3.0"
+    }
 }

@@ -9,10 +9,12 @@ No upstream patch is needed -- the service automatically gets its own
 
 from hx.framework import HXService
 from hx.services.kvmeta import KVService
+from hx.services.tagwiki import TagWikiService
 
 
 def GetServiceClasses() -> list:
 
     return [
         KVService.ServiceKVMeta,
+        TagWikiService.ServiceTagWiki,
     ]
