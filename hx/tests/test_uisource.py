@@ -129,6 +129,71 @@ class TestUISources( unittest.TestCase ):
             )
 
 
+    def test_tagwiki_browser_list_mode_wiring( self ):
+
+        # 0.7.0: the page list must offer the flat and the tree
+        # presentation, remember the choice, and keep selection working
+        # in both (tree leaves can carry a LIST of page indexes when one
+        # tag has pages on several domains)
+
+        source = _UI_SOURCES[ 'HXDialogTagWikiBrowser.py' ]
+
+        # the two modes and their setting key
+
+        self.assertIn( "LIST_MODE_FLAT = 'flat'", source )
+
+        self.assertIn( "LIST_MODE_TREE = 'tree'", source )
+
+        self.assertIn( "LIST_MODE_SETTING = 'tagwiki_list_mode_v1'", source )
+
+        # the tree layout itself comes from the pure module
+
+        self.assertIn( 'from hx.ui import HXTagTree', source )
+
+        self.assertIn( 'HXTagTree.BuildTagTree(', source )
+
+        # a radio box switches the presentations and persists the choice
+
+        self.assertIn( 'BetterRadioBox(', source )
+
+        self.assertIn( 'radioBoxChanged.connect( self._ListModeChanged )', source )
+
+        self.assertIn( 'HXUISettings.GetUISetting( LIST_MODE_SETTING', source )
+
+        self.assertIn( 'HXUISettings.SetUISetting( LIST_MODE_SETTING', source )
+
+        # both populate paths exist and the populate funnels branch on
+        # the mode
+
+        self.assertIn( 'if self._list_mode == LIST_MODE_TREE:', source )
+
+        self.assertIn( 'def _PopulateFlatList( self, filter_text: str ):', source )
+
+        self.assertIn( 'def _PopulateTreeList( self, filter_text: str ):', source )
+
+        # decorations follow the mode (no arrows in flat, arrows in tree)
+
+        self.assertIn( 'self._tree.setRootIsDecorated( False )', source )
+
+        self.assertIn( 'self._tree.setRootIsDecorated( True )', source )
+
+        # _GetSelectedPages must flatten both payload shapes -- an int
+        # (flat) and a list (tree, one tag on several domains) -- or
+        # selection silently breaks in one of the modes
+
+        selected_pages = source.split( 'def _GetSelectedPages' )[ 1 ].split( '\n    def ' )[ 0 ]
+
+        self.assertIn( 'isinstance( raw, list )', selected_pages )
+
+        # a double-click on a grouping node only expands it
+
+        self.assertIn(
+            'if item.data( 0, TREE_ROLE_PAGE_INDEX ) is None:',
+            source,
+            'the double-click handler must ignore grouping nodes'
+        )
+
+
     def test_no_bare_call_to_undefined_name( self ):
 
         # 0.5.1 regression: _LaunchNullipotentDialog called
@@ -196,6 +261,3 @@ class TestUISources( unittest.TestCase ):
                     )
 
 
-if __name__ == '__main__':
-
-    unittest.main()

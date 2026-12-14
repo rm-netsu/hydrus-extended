@@ -3,7 +3,11 @@
 """The global TagWiki browser dialog.
 
 Left: every wiki page for the selected local tag domain (or all
-domains), filterable by substring over tag / title / other names / body.
+domains), filterable by substring over tag / title / other names / body,
+shown either as a flat list (one row per page) or as a namespace tree
+(grouping nodes per namespace segment, dotted sub-namespaces nested:
+``ns.subns:x`` hangs under ``ns`` -> ``subns`` -> ``x``) -- a radio box
+switches the two presentations and remembers the choice.
 Right: the selected page rendered as markdown.
 Buttons: create, open, delete, export/import JSON, and purge pages whose
 tag domain no longer exists.
@@ -26,8 +30,17 @@ from hydrus.client.gui.panels import ClientGUIScrolledPanels
 from hydrus.client.gui.widgets import ClientGUICommon
 
 from hx import HXBootstrap
+from hx.ui import HXTagTree
+from hx.ui import HXUISettings
 
 TREE_ROLE_PAGE_INDEX = QC.Qt.ItemDataRole.UserRole
+
+# the two presentations of the page list, switchable in the dialog and
+# remembered as a ui setting
+
+LIST_MODE_FLAT = 'flat'
+LIST_MODE_TREE = 'tree'
+LIST_MODE_SETTING = 'tagwiki_list_mode_v1'
 
 
 def _GetLocalTagDomainRows() -> list:
@@ -75,13 +88,27 @@ class TagWikiBrowserPanel( ClientGUIScrolledPanels.ResizingScrolledPanel ):
 
         self._refresh_button = ClientGUICommon.BetterButton( self, 'refresh', self._RefreshData )
 
+        self._list_mode = self._GetSavedListMode()
+
+        self._list_mode_radio = ClientGUICommon.BetterRadioBox(
+            self,
+            [
+                ( 'flat list', LIST_MODE_FLAT, 'One row per page: the full tag, its title and last-modified time.' ),
+                ( 'tree by namespace', LIST_MODE_TREE, 'Group the pages by namespace, dotted sub-namespaces nested: ns.subns:x hangs under ns -> subns -> x.' ),
+            ]
+        )
+
+        self._list_mode_radio.radioBoxChanged.connect( self._ListModeChanged )
+
+        self._list_mode_radio.SetValue( self._list_mode )
+
         self._tree = QW.QTreeWidget( self )
         self._tree.setColumnCount( 3 )
         self._tree.setHeaderLabels( [ 'tag', 'title', 'modified' ] )
-        self._tree.setRootIsDecorated( False )
+        self._tree.setRootIsDecorated( self._list_mode == LIST_MODE_TREE )
         self._tree.setSelectionMode( QW.QAbstractItemView.SelectionMode.ExtendedSelection )
         self._tree.itemSelectionChanged.connect( self._SelectionChanged )
-        self._tree.itemDoubleClicked.connect( lambda item, column: self._OpenSelected() )
+        self._tree.itemDoubleClicked.connect( self._DoubleClicked )
 
         ( min_width, min_height ) = ClientGUIFunctions.ConvertTextToPixels( self._tree, ( 48, 20 ) )
 
@@ -118,6 +145,7 @@ class TagWikiBrowserPanel( ClientGUIScrolledPanels.ResizingScrolledPanel ):
 
         list_col = QP.VBoxLayout()
 
+        QP.AddToLayout( list_col, self._list_mode_radio, CC.FLAGS_EXPAND_PERPENDICULAR )
         QP.AddToLayout( list_col, self._tree, CC.FLAGS_EXPAND_BOTH_WAYS )
 
         list_box.Add( list_col, CC.FLAGS_EXPAND_BOTH_WAYS )
@@ -284,29 +312,58 @@ class TagWikiBrowserPanel( ClientGUIScrolledPanels.ResizingScrolledPanel ):
 
         self._tree.clear()
 
+        if self._list_mode == LIST_MODE_TREE:
+
+            self._PopulateTreeList( filter_text )
+
+        else:
+
+            self._PopulateFlatList( filter_text )
+
+        self._selected_page = None
+
+        self._view_header.setText( '' )
+
+        self._view_browser.setMarkdown( '*select a page to preview it here*' )
+
+
+    def _PageMatchesFilter( self, page, filter_text: str ) -> bool:
+
+        if not filter_text:
+
+            return True
+
+        haystack_parts = [ page.tag, page.title, ' '.join( page.other_names ), page.body ]
+
+        haystack = '\n'.join( haystack_parts ).lower()
+
+        return filter_text in haystack
+
+
+    def _PrettyModified( self, page ) -> str:
+
+        try:
+
+            from hydrus.core import HydrusTime
+
+            return HydrusTime.TimestampToPrettyTime( page.modified )
+
+        except Exception:
+
+            return str( page.modified )
+
+
+    def _PopulateFlatList( self, filter_text: str ):
+
+        self._tree.setRootIsDecorated( False )
+
         for ( index, page ) in enumerate( self._pages ):
 
-            haystack_parts = [ page.tag, page.title, ' '.join( page.other_names ), page.body ]
+            if not self._PageMatchesFilter( page, filter_text ):
 
-            if filter_text:
+                continue
 
-                haystack = '\n'.join( haystack_parts ).lower()
-
-                if filter_text not in haystack:
-
-                    continue
-
-            try:
-
-                from hydrus.core import HydrusTime
-
-                modified = HydrusTime.TimestampToPrettyTime( page.modified )
-
-            except Exception:
-
-                modified = str( page.modified )
-
-            item = QW.QTreeWidgetItem( [ page.tag, page.title, modified ] )
+            item = QW.QTreeWidgetItem( [ page.tag, page.title, self._PrettyModified( page ) ] )
 
             item.setData( 0, TREE_ROLE_PAGE_INDEX, index )
 
@@ -316,26 +373,164 @@ class TagWikiBrowserPanel( ClientGUIScrolledPanels.ResizingScrolledPanel ):
 
             self._tree.addTopLevelItem( item )
 
-        self._selected_page = None
 
-        self._view_header.setText( '' )
+    def _PopulateTreeList( self, filter_text: str ):
 
-        self._view_browser.setMarkdown( '*select a page to preview it here*' )
+        self._tree.setRootIsDecorated( True )
+
+        # the same tag can have pages on several tag domains (in the 'all
+        # domains' view) -- one tree leaf per tag, every page index on it
+
+        page_indexes_for_tag: dict = {}
+
+        for ( index, page ) in enumerate( self._pages ):
+
+            if not self._PageMatchesFilter( page, filter_text ):
+
+                continue
+
+            page_indexes_for_tag.setdefault( page.tag, [] ).append( index )
+
+        roots = HXTagTree.BuildTagTree( page_indexes_for_tag.keys() )
+
+        self._AddTreeNodes( self._tree.invisibleRootItem(), roots, page_indexes_for_tag )
+
+        # expand the top level (the namespace roots); deeper levels stay
+        # collapsed, so big dotted namespaces stay browsable
+
+        for index in range( self._tree.topLevelItemCount() ):
+
+            self._tree.topLevelItem( index ).setExpanded( True )
+
+
+    def _AddTreeNodes( self, parent_item, nodes, page_indexes_for_tag: dict ) -> None:
+
+        for node in nodes:
+
+            if node.tag is not None:
+
+                indexes = page_indexes_for_tag.get( node.tag, [] )
+
+                page = self._pages[ indexes[ 0 ] ] if indexes else None
+
+                columns = [
+                    node.label,
+                    page.title if page is not None else '',
+                    self._PrettyModified( page ) if page is not None else ''
+                ]
+
+                item = QW.QTreeWidgetItem( columns )
+
+                # one page -> its index; several domains -> all of them
+
+                payload = indexes[ 0 ] if len( indexes ) == 1 else list( indexes )
+
+                item.setData( 0, TREE_ROLE_PAGE_INDEX, payload )
+
+                tooltip_lines = [ node.tag ]
+
+                if page is not None and page.title:
+
+                    tooltip_lines.append( page.title )
+
+                if len( indexes ) > 1:
+
+                    tooltip_lines.append( f'{len( indexes )} pages for this tag (different tag domains)' )
+
+                tooltip = '\n'.join( tooltip_lines )
+
+            else:
+
+                item = QW.QTreeWidgetItem( [ node.label, '', '' ] )
+
+                tooltip = node.path
+
+            item.setToolTip( 0, ClientGUIFunctions.WrapToolTip( tooltip ) )
+
+            if node.children:
+
+                self._AddTreeNodes( item, node.children, page_indexes_for_tag )
+
+            parent_item.addChild( item )
+
+
+    def _ListModeChanged( self ):
+
+        mode = self._list_mode_radio.GetValue()
+
+        if mode not in ( LIST_MODE_FLAT, LIST_MODE_TREE ) or mode == self._list_mode:
+
+            return
+
+        self._list_mode = mode
+
+        try:
+
+            HXUISettings.SetUISetting( LIST_MODE_SETTING, mode )
+
+        except Exception:
+
+            pass # a settings write must never break the dialog
+
+        self._PopulateList()
+
+
+    def _GetSavedListMode( self ) -> str:
+
+        try:
+
+            saved = HXUISettings.GetUISetting( LIST_MODE_SETTING, LIST_MODE_FLAT )
+
+            if saved in ( LIST_MODE_FLAT, LIST_MODE_TREE ):
+
+                return saved
+
+        except Exception:
+
+            pass
+
+        return LIST_MODE_FLAT
 
 
     def _GetSelectedPages( self ) -> list:
 
         pages = []
 
+        seen_indexes = set()
+
         for item in self._tree.selectedItems():
 
-            index = item.data( 0, TREE_ROLE_PAGE_INDEX )
+            raw = item.data( 0, TREE_ROLE_PAGE_INDEX )
 
-            if index is not None and 0 <= index < len( self._pages ):
+            if raw is None:
 
-                pages.append( self._pages[ index ] )
+                continue # a grouping node in tree mode
+
+            # flat mode stores one index; tree mode a tag's whole index
+            # list (the same tag can have pages on several domains)
+
+            indexes = raw if isinstance( raw, list ) else [ raw ]
+
+            for index in indexes:
+
+                if isinstance( index, int ) and 0 <= index < len( self._pages ) and index not in seen_indexes:
+
+                    seen_indexes.add( index )
+
+                    pages.append( self._pages[ index ] )
 
         return pages
+
+
+    def _DoubleClicked( self, item, column ) -> None:
+
+        # a double-click on a grouping node just expands it
+
+        if item.data( 0, TREE_ROLE_PAGE_INDEX ) is None:
+
+            return
+
+        self._OpenSelected()
 
 
     # --- events ---
