@@ -4,8 +4,12 @@
 
 A filterable, flat table of every key in the kvmeta database with file
 counts and distinct value counts, plus maintenance actions: delete keys,
-inspect distinct values, copy hashes, export/import JSON, purge entries
-whose files the client no longer knows about.
+inspect distinct values, copy key names (selected, or all visible under
+the filter) and file hashes, export/import JSON, purge entries whose
+files the client no longer knows about.
+
+The keys-and-values copy/paste itself lives in the manage dialog (it
+writes to a file selection); this browser's clipboard is key names.
 """
 
 import json
@@ -67,6 +71,7 @@ class KVMetaBrowserPanel( ClientGUIScrolledPanels.ResizingScrolledPanel ):
         self._values_button = ClientGUICommon.BetterButton( self, 'show values', self._ShowValues )
         self._delete_button = ClientGUICommon.BetterButton( self, 'delete selected keys', self._DeleteSelected )
         self._copy_hashes_button = ClientGUICommon.BetterButton( self, 'copy hashes', self._CopyHashes )
+        self._copy_keys_button = ClientGUICommon.BetterButton( self, 'copy keys', self._CopyKeys )
         self._export_button = ClientGUICommon.BetterButton( self, 'export json', self._Export )
         self._import_button = ClientGUICommon.BetterButton( self, 'import json', self._Import )
         self._purge_button = ClientGUICommon.BetterButton( self, 'purge orphaned entries', self._PurgeOrphans )
@@ -83,6 +88,7 @@ class KVMetaBrowserPanel( ClientGUIScrolledPanels.ResizingScrolledPanel ):
         QP.AddToLayout( button_row_1, self._values_button, CC.FLAGS_CENTER_PERPENDICULAR )
         QP.AddToLayout( button_row_1, self._delete_button, CC.FLAGS_CENTER_PERPENDICULAR )
         QP.AddToLayout( button_row_1, self._copy_hashes_button, CC.FLAGS_CENTER_PERPENDICULAR )
+        QP.AddToLayout( button_row_1, self._copy_keys_button, CC.FLAGS_CENTER_PERPENDICULAR )
 
         button_row_2 = QP.HBoxLayout()
 
@@ -214,6 +220,37 @@ class KVMetaBrowserPanel( ClientGUIScrolledPanels.ResizingScrolledPanel ):
             return
 
         self._kvmeta.RemoveKeysEverywhere( keys )
+
+
+    def _CopyKeys( self ):
+        """Copy key names to the clipboard: the selected keys, or every
+        key currently visible under the filter (bulk) when nothing is
+        selected."""
+
+        keys = self._GetSelectedKeys()
+
+        scope = 'selected'
+
+        if not keys:
+
+            filter_text = self._filter.text().strip().lower()
+
+            keys = [
+                stats.key for stats in self._key_stats
+                if not filter_text or filter_text in stats.key
+            ]
+
+            scope = 'all visible'
+
+        if not keys:
+
+            ClientGUIDialogsMessage.ShowInformation( self, 'No keys to copy.' )
+
+            return
+
+        CG.client_controller.pub( 'clipboard', 'text', '\n'.join( sorted( keys ) ) )
+
+        ClientGUIDialogsMessage.ShowInformation( self, f'{len( keys )} key name(s) ({scope}) copied to the clipboard.' )
 
 
     def _CopyHashes( self ):

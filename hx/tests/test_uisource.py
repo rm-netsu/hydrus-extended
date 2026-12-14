@@ -359,6 +359,58 @@ class TestUISources( unittest.TestCase ):
 
         self.assertNotIn( 'AddOptionsDialogPages', hooks_path.read_text( encoding = 'utf-8' ) )
 
+    def test_kvmeta_clipboard_wiring( self ):
+
+        # 0.7.0: copy / paste of kvmeta keys and values -- selected and
+        # bulk. The codec is pure (test_kvclipboard); these checks pin
+        # the dialog wiring to it
+
+        manage = _UI_SOURCES[ 'HXDialogManageKVMeta.py' ]
+
+        # the three manage-dialog actions, funnelling through the codec
+
+        self.assertIn( 'from hx.services.kvmeta import KVClipboard', manage )
+
+        self.assertIn( 'KVClipboard.EntriesToText( entries )', manage )
+
+        self.assertIn( 'KVClipboard.TextToEntries( clipboard_text )', manage )
+
+        self.assertIn( "self._copy_button = ClientGUICommon.BetterButton( self, 'copy', self._CopySelected )", manage )
+
+        self.assertIn( "self._copy_all_button = ClientGUICommon.BetterButton( self, 'copy all', self._CopyAll )", manage )
+
+        self.assertIn( "self._paste_button = ClientGUICommon.BetterButton( self, 'paste', self._PasteClicked )", manage )
+
+        # copies go through the hydrus clipboard pub, pastes read
+        # through GetClipboardText, writes go through the service
+
+        self.assertIn( "CG.client_controller.pub( 'clipboard', 'text', text )", manage )
+
+        self.assertIn( 'CG.client_controller.GetClipboardText()', manage )
+
+        self.assertIn( 'self._kvmeta.SetValues( self._hashes, key, kv_value )', manage )
+
+        # a copy never silently picks one of several mixed values
+
+        copyable = manage.split( 'def _GetCopyableValueFor' )[1].split( '\n    def ' )[0]
+
+        self.assertIn( 'return None', copyable )
+
+        browser = _UI_SOURCES[ 'HXDialogKVMetaBrowser.py' ]
+
+        # the browser copies key names: selected, or all visible under
+        # the filter when nothing is selected
+
+        self.assertIn( "self._copy_keys_button = ClientGUICommon.BetterButton( self, 'copy keys', self._CopyKeys )", browser )
+
+        copy_keys = browser.split( 'def _CopyKeys' )[1].split( '\n    def ' )[0]
+
+        self.assertIn( 'self._GetSelectedKeys()', copy_keys )
+
+        self.assertIn( 'self._filter.text()', copy_keys )
+
+        self.assertIn( "CG.client_controller.pub( 'clipboard', 'text', '\\n'.join( sorted( keys ) ) )", copy_keys )
+
     def test_settings_sections_registry_is_pure( self ):
 
         # the service-section registry must stay importable without Qt

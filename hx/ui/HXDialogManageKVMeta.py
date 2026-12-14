@@ -16,6 +16,12 @@ Multiple files: the tree shows per-key coverage counts and value summaries
 (one shared value or 'n distinct values'), 'set for all n files' /
 'remove from all n files' write every selected file at once.
 
+Copy and paste (0.7.0) move keys and values through the clipboard:
+'copy' takes the selected key, 'copy all' every key the selection
+agrees on one value for (keys with mixed values are skipped and
+reported), 'paste' reads both the copy format (exact types) and plain
+'key: value' lines and writes them to every selected file.
+
 The dialog has no ok/cancel -- changes are applied immediately and the
 tree refreshes itself from kvmeta change events. Close it whenever you like.
 """
@@ -24,6 +30,7 @@ from qtpy import QtCore as QC
 from qtpy import QtWidgets as QW
 
 from hydrus.client import ClientConstants as CC
+from hydrus.client import ClientGlobals as CG
 from hydrus.client.gui import ClientGUIDialogsMessage
 from hydrus.client.gui import ClientGUIDialogsQuick
 from hydrus.client.gui import ClientGUIFunctions
@@ -32,6 +39,7 @@ from hydrus.client.gui.panels import ClientGUIScrolledPanels
 from hydrus.client.gui.widgets import ClientGUICommon
 
 from hx import HXBootstrap
+from hx.services.kvmeta import KVClipboard
 from hx.services.kvmeta import KVTypes
 from hx.ui import HXKVValueEditors
 
@@ -89,6 +97,13 @@ class ManageKVMetaPanel( ClientGUIScrolledPanels.ResizingScrolledPanel ):
         self._add_key_button = ClientGUICommon.BetterButton( self, 'add key', self._AddKey )
         self._add_key_button.setToolTip( ClientGUIFunctions.WrapToolTip( 'Add a new key; pick its type in the value editor on the right.' ) )
         self._refresh_button = ClientGUICommon.BetterButton( self, 'refresh', self._RefreshData )
+
+        self._copy_button = ClientGUICommon.BetterButton( self, 'copy', self._CopySelected )
+        self._copy_button.setToolTip( ClientGUIFunctions.WrapToolTip( 'Copy the selected key and its value to the clipboard (the exact, typed format).' ) )
+        self._copy_all_button = ClientGUICommon.BetterButton( self, 'copy all', self._CopyAll )
+        self._copy_all_button.setToolTip( ClientGUIFunctions.WrapToolTip( 'Copy every key the selection agrees on one value for. Keys with mixed values across the files are skipped.' ) )
+        self._paste_button = ClientGUICommon.BetterButton( self, 'paste', self._PasteClicked )
+        self._paste_button.setToolTip( ClientGUIFunctions.WrapToolTip( 'Paste keys and values from the clipboard (the copy format, or plain "key: value" lines) onto every selected file.' ) )
 
         #
 
@@ -155,6 +170,14 @@ class ManageKVMetaPanel( ClientGUIScrolledPanels.ResizingScrolledPanel ):
         QP.AddToLayout( keys_row, self._refresh_button, CC.FLAGS_CENTER_PERPENDICULAR )
 
         QP.AddToLayout( keys_col, keys_row, CC.FLAGS_ON_RIGHT )
+
+        keys_clipboard_row = QP.HBoxLayout()
+
+        QP.AddToLayout( keys_clipboard_row, self._copy_button, CC.FLAGS_CENTER_PERPENDICULAR )
+        QP.AddToLayout( keys_clipboard_row, self._copy_all_button, CC.FLAGS_CENTER_PERPENDICULAR )
+        QP.AddToLayout( keys_clipboard_row, self._paste_button, CC.FLAGS_CENTER_PERPENDICULAR )
+
+        QP.AddToLayout( keys_col, keys_clipboard_row, CC.FLAGS_ON_RIGHT )
 
         keys_box.Add( keys_col, CC.FLAGS_EXPAND_BOTH_WAYS )
 
@@ -651,6 +674,163 @@ class ManageKVMetaPanel( ClientGUIScrolledPanels.ResizingScrolledPanel ):
         self._SelectKey( key )
 
         ClientGUIFunctions.SetFocusLater( self._editor_stack.currentWidget() )
+
+
+    # --- clipboard: copy / paste keys and values (0.7.0) ---
+
+    def _GetCopyableValueFor( self, key ):
+        """The one value a copy can take for `key`, or None.
+
+        Single file: its value. Several files: the value when every file
+        that has the key agrees on it; None when the values are mixed
+        (a copy must never silently pick one file's value) or when no
+        file in the selection has the key at all.
+        """
+
+        stats = self._key_stats.get( key )
+
+        if stats is None or stats[ 'file_count' ] == 0:
+
+            return None
+
+        distinct = stats[ 'distinct' ]
+
+        if self._single_file or len( distinct ) == 1:
+
+            return stats[ 'sample_by_display' ].get( distinct[ 0 ][ 0 ] )
+
+        return None
+
+
+    def _CopyEntriesToClipboard( self, entries, skipped_mixed: list ) -> None:
+
+        text = KVClipboard.EntriesToText( entries )
+
+        CG.client_controller.pub( 'clipboard', 'text', text )
+
+        message = f'{len( entries )} key(s) with values copied to the clipboard.'
+
+        if skipped_mixed:
+
+            preview = ', '.join( skipped_mixed[ : 8 ] )
+
+            if len( skipped_mixed ) > 8:
+
+                preview += f', ... (+{len( skipped_mixed ) - 8} more)'
+
+            message += f'\n{len( skipped_mixed )} key(s) were skipped (the selection has several distinct values for them): {preview}'
+
+        ClientGUIDialogsMessage.ShowInformation( self, message )
+
+
+    def _CopySelected( self ):
+        """Copy the selected key and its value."""
+
+        key = self._current_key
+
+        if key is None:
+
+            ClientGUIDialogsMessage.ShowInformation( self, 'Pick a key first.' )
+
+            return
+
+        kv_value = self._GetCopyableValueFor( key )
+
+        if kv_value is None:
+
+            stats = self._key_stats.get( key )
+
+            if stats is not None and stats[ 'file_count' ] > 0:
+
+                ClientGUIDialogsMessage.ShowInformation(
+                    self,
+                    f'The selection has several distinct values for \'{key}\' -- copy from a single file, or use \'copy all\' (it skips mixed keys).'
+                )
+
+            else:
+
+                ClientGUIDialogsMessage.ShowInformation( self, f'No file in this selection has a value for \'{key}\' -- nothing to copy.' )
+
+            return
+
+        self._CopyEntriesToClipboard( [ ( key, kv_value ) ], [] )
+
+
+    def _CopyAll( self ):
+        """Bulk copy: every key the selection agrees on one value for."""
+
+        entries = []
+        skipped_mixed = []
+
+        for key in sorted( self._key_stats.keys() ):
+
+            kv_value = self._GetCopyableValueFor( key )
+
+            if kv_value is not None:
+
+                entries.append( ( key, kv_value ) )
+
+            elif self._key_stats[ key ][ 'file_count' ] > 0:
+
+                skipped_mixed.append( key )
+
+        if not entries:
+
+            ClientGUIDialogsMessage.ShowInformation( self, 'No copyable key/value pairs on this selection.' )
+
+            return
+
+        self._CopyEntriesToClipboard( entries, skipped_mixed )
+
+
+    def _PasteClicked( self ):
+        """Paste keys and values onto every selected file."""
+
+        try:
+
+            clipboard_text = CG.client_controller.GetClipboardText()
+
+        except Exception as e:
+
+            ClientGUIDialogsMessage.ShowWarning( self, f'Could not read the clipboard: {e}' )
+
+            return
+
+        ( entries, problems ) = KVClipboard.TextToEntries( clipboard_text )
+
+        if not entries:
+
+            problem_text = '\n'.join( problems[ : 8 ] ) if problems else 'the clipboard holds no kvmeta data'
+
+            ClientGUIDialogsMessage.ShowWarning( self, f'Nothing to paste.\n\n{problem_text}' )
+
+            return
+
+        num_files = len( self._hashes )
+
+        message = f'Paste {len( entries )} key(s) onto {num_files} selected file(s)?\nExisting values for those keys are overwritten.'
+
+        if problems:
+
+            problem_text = '\n'.join( problems[ : 8 ] )
+
+            if len( problems ) > 8:
+
+                problem_text += f'\n... (+{len( problems ) - 8} more)'
+
+            message += f'\n\n{len( problems )} clipboard line(s) could not be read and will be skipped:\n{problem_text}'
+
+        result = ClientGUIDialogsQuick.GetYesNo( self, message, yes_label = 'paste', no_label = 'forget it' )
+
+        if result != QW.QDialog.DialogCode.Accepted:
+
+            return
+
+        for ( key, kv_value ) in entries:
+
+            self._kvmeta.SetValues( self._hashes, key, kv_value )
+
+        ClientGUIDialogsMessage.ShowInformation( self, f'Pasted {len( entries )} key(s) onto {num_files} file(s).' )
 
 
     # --- events from the db worker (marshaled to the gui thread) ---
