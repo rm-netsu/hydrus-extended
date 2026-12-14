@@ -81,6 +81,10 @@ def BuildMenubarMenu( frame ) -> None:
 
     menu = ClientGUIMenus.GenerateMenu( frame )
 
+    ClientGUIMenus.AppendMenuItem( menu, 'options', 'Every Hydrus Extended setting in one place -- a clone of the native options dialog: the framework page and one section per ext-service.', LaunchOptionsDialog, frame )
+
+    ClientGUIMenus.AppendSeparator( menu )
+
     ClientGUIMenus.AppendMenuItem( menu, 'tagwiki browser', 'Browse and maintain the tag wiki -- one markdown page per tag, per local tag domain.', LaunchTagWikiBrowser, frame )
     ClientGUIMenus.AppendMenuItem( menu, 'kvmeta browser', 'Browse, maintain, export and import all KVMeta keys and values.', LaunchKVMetaBrowser, frame )
     ClientGUIMenus.AppendMenuItem( menu, 'kvmeta icon rules', 'Edit the rules that draw icons on thumbnails for matching kvmeta values.', LaunchManageKVMetaIcons, frame )
@@ -128,6 +132,24 @@ def _ShowFirstRunDisclaimerIfNeeded( frame ) -> None:
 
 
 # --- dialogs ---
+
+
+def LaunchOptionsDialog( win ) -> None:
+    """Menubar 'extended > options': the standalone extended options
+    dialog (a clone of the native one). The dialog's OK button calls
+    CommitChanges, which funnels into every page's UpdateOptions."""
+
+    from hx.ui import HXDialogOptions
+
+    HXUISettings.EnsureFrameLocationRegistered( HXDialogOptions.FRAME_KEY )
+
+    with ClientGUITopLevelWindowsPanels.DialogManage( win, 'extended options', frame_key = HXDialogOptions.FRAME_KEY ) as dlg:
+
+        panel = HXDialogOptions.ManageExtendedOptionsPanel( dlg )
+
+        dlg.SetPanel( panel )
+
+        dlg.exec()
 
 
 def _LaunchNullipotentDialog( win, title: str, frame_key: str, panel_factory ):

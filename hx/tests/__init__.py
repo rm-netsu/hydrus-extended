@@ -28,6 +28,7 @@ def GetSuite():
     from hx.tests import test_tagwiki_viewblocks
     from hx.tests import test_tagtree
     from hx.tests import test_taglisttrees
+    from hx.tests import test_settingssections
     from hx.tests import test_tagparentstree
     from hx.tests import test_kvmetaicons
     from hx.tests import test_hooks
@@ -36,7 +37,7 @@ def GetSuite():
 
     suite = unittest.TestSuite()
 
-    for module in ( test_kvtypes, test_kvstorage, test_kvsearch, test_framework, test_kvservice, test_tagwiki_types, test_tagwiki_storage, test_tagwiki_service, test_tagwiki_viewblocks, test_tagtree, test_taglisttrees, test_tagparentstree, test_kvmetaicons, test_hooks, test_uisource, test_kveditors ):
+    for module in ( test_kvtypes, test_kvstorage, test_kvsearch, test_framework, test_kvservice, test_tagwiki_types, test_tagwiki_storage, test_tagwiki_service, test_tagwiki_viewblocks, test_tagtree, test_taglisttrees, test_settingssections, test_tagparentstree, test_kvmetaicons, test_hooks, test_uisource, test_kveditors ):
 
         suite.addTests( loader.loadTestsFromModule( module ) )
 

@@ -251,6 +251,128 @@ class TestUISources( unittest.TestCase ):
 
         self.assertNotIn( 'from qtpy import', source.split( 'def GetDisplayMode' )[0] )
 
+    def test_options_pages_wiring( self ):
+
+        # 0.7.0: every service and framework setting lives in the
+        # standalone extended options dialog (extended > options), a
+        # clone of the native options dialog
+
+        source = _UI_SOURCES[ 'HXOptionsPages.py' ]
+
+        # the extended page offers every place a flat/tree choice
+
+        self.assertIn( 'class ExtendedOptionsPanel', source )
+
+        self.assertIn( 'ClientGUICommon.BetterChoice(', source )
+
+        self.assertIn( 'HXTagListTrees.LOCATION_LABELS.items()', source )
+
+        # UpdateOptions persists through the tag-tree module (so the
+        # live lists refresh too), never by writing storage directly
+
+        update_options = source.split( 'class ExtendedOptionsPanel' )[1].split( '\nclass ' )[0].split( 'def UpdateOptions' )[1]
+
+        self.assertIn( 'HXTagListTrees.SetDisplayMode( location_key, mode )', update_options )
+
+        self.assertNotIn( 'HXUISettings', update_options )
+
+        # the panels follow the upstream OptionsPagePanel protocol
+
+        self.assertIn( 'ClientGUIOptionsPanelBase.OptionsPagePanel', source )
+
+        self.assertIn( 'class KVMetaOptionsPanel', source )
+        self.assertIn( 'class TagWikiOptionsPanel', source )
+
+        # the old native-options injection is gone for good
+
+        self.assertNotIn( 'AddOptionsDialogPages', source )
+
+    def test_extended_options_dialog_wiring( self ):
+
+        # the standalone dialog: ListBook of pages, the framework page
+        # first, one section per registered service, the native
+        # commit / remember-panel / search behaviour
+
+        source = _UI_SOURCES[ 'HXDialogOptions.py' ]
+
+        # a ManagePanel with a ListBook, like the native options dialog
+
+        self.assertIn( 'class ManageExtendedOptionsPanel', source )
+
+        self.assertIn( 'ClientGUIScrolledPanels.ManagePanel', source )
+
+        self.assertIn( 'ClientGUIListBook.ListBook(', source )
+
+        # the framework page is added first (the default page) and the
+        # service sections come from the pure registry
+
+        self.assertIn( 'FRAMEWORK_PAGE_NAME = \'extended\'', source )
+
+        self.assertIn( 'HXOptionsPages.ExtendedOptionsPanel( self._listbook )', source )
+
+        self.assertIn( 'HXSettingsSections.GetServiceSettingsPageRegistrations()', source )
+
+        self.assertIn( 'HXSettingsSections.ResolveSettingsPageFactory( factory_name )', source )
+
+        self.assertIn( 'self._listbook.SortList()', source )
+
+        # the OK button funnels into every page's UpdateOptions, exactly
+        # like the native CommitChanges
+
+        commit_changes = source.split( 'def CommitChanges' )[1]
+
+        self.assertIn( 'self._listbook.GetPages()', commit_changes )
+
+        self.assertIn( 'page.UpdateOptions()', commit_changes )
+
+        # the last-open page is remembered between sessions
+
+        self.assertIn( 'LAST_PANEL_SETTING', source )
+
+        self.assertIn( 'HXUISettings.GetUISetting( LAST_PANEL_SETTING )', source )
+
+        self.assertIn( 'self._listbook.SelectName( last_page_name )', source )
+
+        # the native options search box is cloned along
+
+        self.assertIn( 'QW.QCompleter', source )
+
+        self.assertIn( 'Search options...', source )
+
+        # the dialog opens from the menubar through a DialogManage
+
+        actions = _UI_SOURCES[ 'HXUIActions.py' ]
+
+        self.assertIn( 'LaunchOptionsDialog', actions )
+
+        self.assertIn( 'ClientGUITopLevelWindowsPanels.DialogManage( win, \'extended options\', frame_key = HXDialogOptions.FRAME_KEY )', actions )
+
+        self.assertIn( 'HXDialogOptions.ManageExtendedOptionsPanel( dlg )', actions )
+
+        menu_items = actions.split( 'def BuildMenubarMenu' )[1].split( '\ndef ' )[0]
+
+        self.assertIn( "menu, 'options'", menu_items )
+
+        # and the removed native-options hook is really gone
+
+        hooks_path = pathlib.Path( __file__ ).parent.parent / 'HXHooks.py'
+
+        self.assertNotIn( 'AddOptionsDialogPages', hooks_path.read_text( encoding = 'utf-8' ) )
+
+    def test_settings_sections_registry_is_pure( self ):
+
+        # the service-section registry must stay importable without Qt
+        # (it is plain data + lazy resolution)
+
+        source = _UI_SOURCES[ 'HXSettingsSections.py' ]
+
+        self.assertNotIn( 'from qtpy import', source )
+        self.assertNotIn( 'from hydrus', source )
+
+        self.assertIn( "RegisterServiceSettingsPage( 'kvmeta', 'kvmeta', 'KVMetaOptionsPanel' )", source )
+        self.assertIn( "RegisterServiceSettingsPage( 'tagwiki', 'tagwiki', 'TagWikiOptionsPanel' )", source )
+
+
     def test_no_bare_call_to_undefined_name( self ):
 
         # 0.5.1 regression: _LaunchNullipotentDialog called
