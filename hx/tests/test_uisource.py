@@ -411,6 +411,74 @@ class TestUISources( unittest.TestCase ):
 
         self.assertIn( "CG.client_controller.pub( 'clipboard', 'text', '\\n'.join( sorted( keys ) ) )", copy_keys )
 
+    def test_tagwiki_embeds_render_in_previews( self ):
+
+        # 0.7.0: file embeds render as real thumbnails in BOTH previews
+        # -- the page dialog's preview tab and the browser's preview
+        # panel -- through one shared module
+
+        embeds = _UI_SOURCES[ 'HXTagWikiEmbeds.py' ]
+
+        self.assertIn( 'def ResolveRefsToMedia( refs )', embeds )
+
+        self.assertIn( 'def StyleEmbedImages( document', embeds )
+
+        self.assertIn( 'def QueueThumbnailLoads( parent, browser, jobs, pixmaps, in_flight, is_current', embeds )
+
+        # the page dialog's preview tab: image boxes (not chips), the
+        # async resolve + thumbnail passes, its own anchor routing
+
+        page = _UI_SOURCES[ 'HXDialogTagWikiPage.py' ]
+
+        render_preview = page.split( 'def _RenderPreview' )[1].split( '\n    def ' )[0]
+
+        self.assertIn( 'ref.GetImageMarkup()', render_preview )
+
+        self.assertIn( 'HXTagWikiEmbeds.StyleEmbedImages( document )', render_preview )
+
+        self.assertIn( 'self._QueuePreviewEmbedResolve( generation )', render_preview )
+
+        self.assertIn( 'self._QueuePreviewThumbnailLoads( generation )', render_preview )
+
+        # 'file not found' chips replace the boxes of dead refs
+
+        self.assertIn( "ref.GetPlaceholderMarkup( 'file not found' )", render_preview )
+
+        # the view tab now resolves through the shared module too
+
+        self.assertIn( 'HXTagWikiEmbeds.ResolveRefsToMedia( embed_refs )', page )
+
+        # the browser preview panel: same pipeline, its own routing
+
+        browser = _UI_SOURCES[ 'HXDialogTagWikiBrowser.py' ]
+
+        render_page_preview = browser.split( 'def _RenderPagePreview' )[1].split( '\n    def ' )[0]
+
+        self.assertIn( 'TagWikiViewBlocks.PrepareBodyMarkdown( body, render_embed )', render_page_preview )
+
+        self.assertIn( 'HXTagWikiEmbeds.StyleEmbedImages( document )', render_page_preview )
+
+        self.assertIn( 'HXTagWikiEmbeds.QueueThumbnailLoads(', browser )
+
+        self.assertIn( 'def _PreviewAnchorClicked( self, url ):', browser )
+
+        # no raw setMarkdown( page.body ) left anywhere
+
+        self.assertNotIn( 'setMarkdown( page.body )', browser )
+
+        # 0.7.0 finalize: the preview must never push the dialog over
+        # the screen -- both panes scroll internally, so their minimums
+        # stay small and the three-line header reserves its room up
+        # front (the dialog's own scrollbars never appear)
+
+        self.assertIn( 'ConvertTextToPixels( self._tree, ( 24, 4 ) )', browser )
+        self.assertIn( 'ConvertTextToPixels( self._view_browser, ( 28, 4 ) )', browser )
+
+        self.assertIn(
+            'setMinimumHeight( ClientGUIFunctions.ConvertTextToPixelHeight( self._view_header, 3 ) )',
+            browser
+        )
+
     def test_settings_sections_registry_is_pure( self ):
 
         # the service-section registry must stay importable without Qt

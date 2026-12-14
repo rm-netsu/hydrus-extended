@@ -8,19 +8,24 @@ shown either as a flat list (one row per page) or as a namespace tree
 (grouping nodes per namespace segment, dotted sub-namespaces nested:
 ``ns.subns:x`` hangs under ``ns`` -> ``subns`` -> ``x``) -- a radio box
 switches the two presentations and remembers the choice.
-Right: the selected page rendered as markdown.
-Buttons: create, open, delete, export/import JSON, and purge pages whose
-tag domain no longer exists.
+Right: the selected page rendered as markdown, file embeds included
+(0.7.0): ``![[id:...]]`` / ``![[sha256:...]]`` / ``![[kvmeta:...]]``
+tokens resolve and load their thumbnails exactly like in the page
+dialog, tag links open the page dialog, embeds open the file.
+Buttons: create, open, delete, copy key names, export/import JSON, and
+purge pages whose tag domain no longer exists.
 """
 
 import json
 
 from qtpy import QtCore as QC
+from qtpy import QtGui as QG
 from qtpy import QtWidgets as QW
 
 from hydrus.core import HydrusConstants as HC
 from hydrus.client import ClientConstants as CC
 from hydrus.client import ClientGlobals as CG
+from hydrus.client import ClientLocation
 from hydrus.client.gui import ClientGUIDialogsFiles
 from hydrus.client.gui import ClientGUIDialogsMessage
 from hydrus.client.gui import ClientGUIDialogsQuick
@@ -28,9 +33,12 @@ from hydrus.client.gui import ClientGUIFunctions
 from hydrus.client.gui import QtPorting as QP
 from hydrus.client.gui.panels import ClientGUIScrolledPanels
 from hydrus.client.gui.widgets import ClientGUICommon
+from hydrus.client.search import ClientSearchFileSearchContext
 
 from hx import HXBootstrap
+from hx.services.tagwiki import TagWikiViewBlocks
 from hx.ui import HXTagTree
+from hx.ui import HXTagWikiEmbeds
 from hx.ui import HXUISettings
 
 TREE_ROLE_PAGE_INDEX = QC.Qt.ItemDataRole.UserRole
@@ -69,6 +77,17 @@ class TagWikiBrowserPanel( ClientGUIScrolledPanels.ResizingScrolledPanel ):
 
         self._domain_stats: dict = {}
         self._first_refresh = True
+
+        # --- preview-panel embed state (0.7.0), cached by the embed's
+        # spec text so re-selecting a page (or the same token in another
+        # page) reuses the lookups ---
+
+        self._preview_embeds: list = []
+        self._preview_media_cache: dict = {}  # ref raw -> MediaResult | None
+        self._preview_pixmaps: dict = {}  # ref raw -> QG.QPixmap
+        self._preview_thumb_in_flight: set = set()
+        self._preview_resolving = False
+        self._preview_generation = 0
 
         manager = HXBootstrap.GetManager()
         manager.AddServiceListener( 'tagwiki', self._TagWikiChanged )
@@ -110,18 +129,32 @@ class TagWikiBrowserPanel( ClientGUIScrolledPanels.ResizingScrolledPanel ):
         self._tree.itemSelectionChanged.connect( self._SelectionChanged )
         self._tree.itemDoubleClicked.connect( self._DoubleClicked )
 
-        ( min_width, min_height ) = ClientGUIFunctions.ConvertTextToPixels( self._tree, ( 48, 20 ) )
+        # small minimums: both panes scroll in both directions, so the
+        # dialog's minimum must only keep them recognizable -- a large
+        # one (the 48x20 / 56x20 chars this used to be) overflows small
+        # screens and puts scrollbars on the dialog itself (0.7.0 fix)
+
+        ( min_width, min_height ) = ClientGUIFunctions.ConvertTextToPixels( self._tree, ( 24, 4 ) )
 
         self._tree.setMinimumSize( min_width, min_height )
 
         self._view_header = ClientGUICommon.BetterStaticText( self, '' )
         self._view_header.setWordWrap( True )
 
-        self._view_browser = QW.QTextBrowser( self )
-        self._view_browser.setOpenExternalLinks( True )
-        self._view_browser.setReadOnly( True )
+        # the filled-in header (tag / other names / domain + modified) is
+        # three lines tall, and that growth-on-selection used to push the
+        # dialog over its own minimum and raise scrollbars -- reserve the
+        # room up front so the minimum never changes (0.7.0 fix)
 
-        ( min_width, min_height ) = ClientGUIFunctions.ConvertTextToPixels( self._view_browser, ( 56, 20 ) )
+        self._view_header.setMinimumHeight( ClientGUIFunctions.ConvertTextToPixelHeight( self._view_header, 3 ) )
+
+        self._view_browser = QW.QTextBrowser( self )
+        self._view_browser.setOpenExternalLinks( False )
+        self._view_browser.setOpenLinks( False )
+        self._view_browser.setReadOnly( True )
+        self._view_browser.anchorClicked.connect( self._PreviewAnchorClicked )
+
+        ( min_width, min_height ) = ClientGUIFunctions.ConvertTextToPixels( self._view_browser, ( 28, 4 ) )
 
         self._view_browser.setMinimumSize( min_width, min_height )
 
@@ -206,6 +239,10 @@ class TagWikiBrowserPanel( ClientGUIScrolledPanels.ResizingScrolledPanel ):
         if manager is not None:
 
             manager.RemoveServiceListener( 'tagwiki', self._TagWikiChanged )
+
+        # cancel any in-flight preview lookups
+
+        self._preview_generation += 1
 
 
     # --- data ---
@@ -321,6 +358,13 @@ class TagWikiBrowserPanel( ClientGUIScrolledPanels.ResizingScrolledPanel ):
             self._PopulateFlatList( filter_text )
 
         self._selected_page = None
+
+        # a fresh list kills the old preview: drop in-flight state, show
+        # the placeholder and let the generation counter drop stragglers
+
+        self._preview_generation += 1
+
+        self._preview_resolving = False
 
         self._view_header.setText( '' )
 
@@ -585,13 +629,187 @@ class TagWikiBrowserPanel( ClientGUIScrolledPanels.ResizingScrolledPanel ):
 
         self._view_header.setText( header )
 
-        if page.body.strip():
+        self._RenderPagePreview( page )
 
-            self._view_browser.setMarkdown( page.body )
 
-        else:
+    # --- the preview panel: markdown with real file embeds (0.7.0) ---
+
+    def _RenderPagePreview( self, page ):
+        """Render the selected page into the preview panel, embeds and all.
+
+        Same pipeline as the page dialog: reserved image boxes now, an
+        async resolve pass for the body's embed tokens right after,
+        'file not found' chips for refs that resolve to nothing, then
+        the thumbnails. Lookups and pixmaps are cached by the embed's
+        spec text, so flipping through pages reuses everything it can.
+        """
+
+        self._preview_generation += 1
+
+        generation = self._preview_generation
+
+        body = page.body if page is not None else ''
+
+        if not body.strip():
+
+            self._preview_embeds = []
 
             self._view_browser.setMarkdown( '*this page has no body yet*' )
+
+            return
+
+        def render_embed( ref ):
+
+            if ref.raw in self._preview_media_cache and self._preview_media_cache[ ref.raw ] is None:
+
+                return ref.GetPlaceholderMarkup( 'file not found' )
+
+            return ref.GetImageMarkup()
+
+        ( prepared_body, self._preview_embeds ) = TagWikiViewBlocks.PrepareBodyMarkdown( body, render_embed )
+
+        self._view_browser.setMarkdown( prepared_body )
+
+        # the fresh document needs its resources back (and its embed
+        # boxes + anchors), exactly like the page dialog's documents
+
+        document = self._view_browser.document()
+
+        for ref in self._preview_embeds:
+
+            pixmap = self._preview_pixmaps.get( ref.raw )
+
+            if pixmap is not None:
+
+                document.addResource( QG.QTextDocument.ResourceType.ImageResource, QC.QUrl( TagWikiViewBlocks.BuildEmbedImageName( ref.index ) ), pixmap )
+
+        HXTagWikiEmbeds.StyleEmbedImages( document )
+
+        self._QueuePreviewEmbedResolve( generation )
+
+        self._QueuePreviewThumbnailLoads( generation )
+
+
+    def _QueuePreviewEmbedResolve( self, generation ):
+        """Async: resolve the preview body's still-unknown embed refs."""
+
+        unresolved = [ ref for ref in self._preview_embeds if ref.raw not in self._preview_media_cache ]
+
+        if not unresolved or self._preview_resolving:
+
+            return
+
+        self._preview_resolving = True
+
+        def work_callable():
+
+            return HXTagWikiEmbeds.ResolveRefsToMedia( unresolved )
+
+        def publish_callable( embed_media ):
+
+            if generation != self._preview_generation:
+
+                return # another page was selected (or the dialog closed)
+
+            self._preview_resolving = False
+
+            for ref in unresolved:
+
+                self._preview_media_cache[ ref.raw ] = embed_media.get( ref.index )
+
+            # re-render: 'file not found' chips appear for dead refs,
+            # resolved refs keep their boxes and now load thumbnails
+
+            self._RenderPagePreview( self._selected_page )
+
+        from hydrus.client.gui import ClientGUIAsync
+
+        job = ClientGUIAsync.AsyncQtJob( self, work_callable, publish_callable )
+
+        job.start()
+
+
+    def _QueuePreviewThumbnailLoads( self, generation ):
+        """Async: one thumbnail job per resolved preview embed."""
+
+        jobs = (
+            ( ref.raw, TagWikiViewBlocks.BuildEmbedImageName( ref.index ), self._preview_media_cache[ ref.raw ] )
+            for ref in self._preview_embeds
+            if self._preview_media_cache.get( ref.raw ) is not None
+        )
+
+        HXTagWikiEmbeds.QueueThumbnailLoads(
+            self,
+            self._view_browser,
+            jobs,
+            self._preview_pixmaps,
+            self._preview_thumb_in_flight,
+            lambda: generation == self._preview_generation
+        )
+
+
+    def _PreviewAnchorClicked( self, url ):
+        """Route the links of the preview document: tag links open the
+        page dialog, embeds open the file in a new search page, web
+        links open externally."""
+
+        href = url.toString()
+
+        tag = TagWikiViewBlocks.DecodeTagHref( href )
+
+        if tag:
+
+            self._OpenPageDialog( tag )
+
+            return
+
+        embed_index = TagWikiViewBlocks.ParseEmbedHref( href )
+
+        if embed_index is not None:
+
+            for ref in self._preview_embeds:
+
+                if ref.index == embed_index:
+
+                    media_result = self._preview_media_cache.get( ref.raw )
+
+                    if media_result is not None:
+
+                        self._OpenFileSearchPage( ( media_result.GetHash(), ) )
+
+                    return
+
+            return
+
+        if href.startswith( 'http://' ) or href.startswith( 'https://' ):
+
+            from hydrus.client.gui.executables import ClientGUIExecutableActions
+
+            ClientGUIExecutableActions.OpenExternallyURLDefault( self, href )
+
+
+    def _OpenFileSearchPage( self, initial_hashes ):
+        """Open a search page focused on one embedded file."""
+
+        try:
+
+            location_context = ClientLocation.LocationContext.STATICCreateSimple( CC.COMBINED_LOCAL_FILE_DOMAINS_SERVICE_KEY )
+
+            file_search_context = ClientSearchFileSearchContext.FileSearchContext( location_context = location_context )
+
+            gui = CG.client_controller.gui
+
+            if gui is not None and hasattr( gui, 'NewPageQueryFileSearchContext' ):
+
+                gui.NewPageQueryFileSearchContext( file_search_context, initial_hashes = initial_hashes, page_name = 'tag wiki' )
+
+            else:
+
+                CG.client_controller.pub( 'new_page_query', location_context, initial_predicates = [], initial_hashes = initial_hashes )
+
+        except Exception as e:
+
+            ClientGUIDialogsMessage.ShowCritical( self, 'search failed', f'Could not open the search page: {e}' )
 
     def _TagWikiChanged( self, tag ):
 

@@ -23,10 +23,12 @@ The page body itself may reference other tags and files:
                                    <key> equals <value> (the value is
                                    everything up to the closing ']]')
 
-Tag links work everywhere the body renders (view + preview); embedded
-thumbnails are resolved and fetched for the view tab -- the preview
-shows them as small `[file: ...]` chips. Tokens inside code spans or
-fenced code blocks stay literal.
+Tag links work everywhere the body renders (view + preview) and
+embedded thumbnails are resolved and fetched for the view tab AND the
+preview tab alike (0.7.0: the preview shows real thumbnails too --
+still-loading embeds reserve their box, refs that resolve to nothing
+collapse into a small `[file not found: ...]` chip). Tokens inside
+code spans or fenced code blocks stay literal.
 
 The binding row at the top selects which local tag domain ('my tags',
 'downloader tags', ...) the page belongs to -- the same tag can have
@@ -63,16 +65,16 @@ from hydrus.client.search import ClientSearchPredicate
 from hydrus.client.search import ClientSearchTagContext
 
 from hx import HXBootstrap
-from hx.services.kvmeta import KVSearch
 from hx.services.tagwiki import TagWikiTypes
 from hx.services.tagwiki import TagWikiViewBlocks
+from hx.ui import HXTagWikiEmbeds
 
 TAB_VIEW = 0
 TAB_EDIT = 1
 TAB_PREVIEW = 2
 
 RECENT_FILE_LIMIT = TagWikiViewBlocks.MAX_RECENT_FILES
-THUMB_DISPLAY_SIZE = 96
+THUMB_DISPLAY_SIZE = HXTagWikiEmbeds.THUMB_DISPLAY_SIZE
 THUMB_RESOURCE_SCHEME = 'hxtthumb'
 
 
@@ -83,44 +85,6 @@ def _GetLocalTagDomains() -> list:
     services = CG.client_controller.services_manager.GetServices( ( HC.LOCAL_TAG, ) )
 
     return [ ( service.GetServiceKey(), service.GetName() ) for service in services ]
-
-
-def _PickEmbedHash( hashes ):
-    """Several files can match one kvmeta embed -- take the newest by
-    import time (ties and unreadable timestamps: the lowest hash, so
-    the choice is at least deterministic)."""
-
-    if not hashes:
-
-        return None
-
-    if len( hashes ) == 1:
-
-        return next( iter( hashes ) )
-
-    try:
-
-        media_results = CG.client_controller.Read( 'media_results', hashes = list( hashes ) )
-
-    except Exception:
-
-        media_results = []
-
-    if not media_results:
-
-        return sorted( hashes )[ 0 ]
-
-    def import_time( media_result ):
-
-        try:
-
-            return media_result.GetTimesManager().GetImportedTimestampMS( CC.COMBINED_LOCAL_FILE_DOMAINS_SERVICE_KEY ) or 0
-
-        except Exception:
-
-            return 0
-
-    return max( media_results, key = lambda media_result: ( import_time( media_result ), media_result.GetHash() ) ).GetHash()
 
 
 class TagWikiPagePanel( ClientGUIScrolledPanels.ResizingScrolledPanel ):
@@ -165,6 +129,17 @@ class TagWikiPagePanel( ClientGUIScrolledPanels.ResizingScrolledPanel ):
         self._embed_media: dict = {}
         self._embed_pixmaps: dict = {}  # ref index -> QG.QPixmap
         self._embed_in_flight: set = set()
+
+        # --- preview-tab embed state (0.7.0): the unsaved body's embeds,
+        # cached by their spec text so re-renders (and equal tokens in
+        # other bodies) reuse the lookups ---
+
+        self._preview_embeds: list = []
+        self._preview_media_cache: dict = {}  # ref raw -> MediaResult | None
+        self._preview_pixmaps: dict = {}  # ref raw -> QG.QPixmap
+        self._preview_thumb_in_flight: set = set()
+        self._preview_resolving = False
+        self._preview_generation = 0
 
         manager = HXBootstrap.GetManager()
         manager.AddServiceListener( 'tagwiki', self._TagWikiChanged )
@@ -250,7 +225,7 @@ class TagWikiPagePanel( ClientGUIScrolledPanels.ResizingScrolledPanel ):
         self._preview_browser.setOpenExternalLinks( False )
         self._preview_browser.setOpenLinks( False )
         self._preview_browser.setReadOnly( True )
-        self._preview_browser.anchorClicked.connect( self._AnchorClicked )
+        self._preview_browser.anchorClicked.connect( self._PreviewAnchorClicked )
 
         self._preview_browser.setMinimumSize( min_width, min_height )
 
@@ -363,9 +338,11 @@ class TagWikiPagePanel( ClientGUIScrolledPanels.ResizingScrolledPanel ):
 
             manager.RemoveServiceListener( 'tagwiki', self._TagWikiChanged )
 
-        # cancel any in-flight tag-system lookups
+        # cancel any in-flight tag-system / preview lookups
 
         self._tag_system_generation += 1
+
+        self._preview_generation += 1
 
 
     # --- data ---
@@ -610,11 +587,11 @@ class TagWikiPagePanel( ClientGUIScrolledPanels.ResizingScrolledPanel ):
 
             cursor.insertMarkdown( prepared_body )
 
-            # every embed image gets its reserved 96x96 box + an 'open
+            # every embed image gets its reserved box + an 'open
             # this file' anchor, so the layout never reflows when the
             # pixmap arrives and the thumbnail is clickable
 
-            self._StyleEmbedImages( document )
+            HXTagWikiEmbeds.StyleEmbedImages( document )
 
         elif page is not None:
 
@@ -659,60 +636,12 @@ class TagWikiPagePanel( ClientGUIScrolledPanels.ResizingScrolledPanel ):
 
 
     def _StyleEmbedImages( self, document ):
-        """Reserve every body-embed image's box and make it clickable.
 
-        Qt's markdown importer cannot carry width/height/anchor on an
-        image, so walk the fresh document once: every image fragment
-        named 'hxembedimg://<index>' gets a fixed 96x96 size (the
-        thumbnail pixmap arriving later never reflows the layout, same
-        trick as the recent-files row) and an anchor href the browser's
-        existing link routing understands.
-        """
+        # 0.7.0: moved to hx.ui.HXTagWikiEmbeds (the browser preview and
+        # the preview tab render embeds too); kept as a thin forward so
+        # the view-tab call sites stay readable
 
-        restyles = []
-
-        block = document.firstBlock()
-
-        while block.isValid():
-
-            fragment_iterator = block.begin()
-
-            while not fragment_iterator.atEnd():
-
-                fragment = fragment_iterator.fragment()
-
-                char_format = fragment.charFormat()
-
-                if char_format.isImageFormat():
-
-                    index = TagWikiViewBlocks.ParseEmbedImageName( char_format.toImageFormat().name() )
-
-                    if index is not None:
-
-                        image_format = char_format.toImageFormat()
-
-                        image_format.setWidth( THUMB_DISPLAY_SIZE )
-                        image_format.setHeight( THUMB_DISPLAY_SIZE )
-                        image_format.setAnchor( True )
-                        image_format.setAnchorHref( TagWikiViewBlocks.EncodeEmbedHref( index ) )
-
-                        restyles.append( ( fragment.position(), image_format ) )
-
-                fragment_iterator += 1
-
-            block = block.next()
-
-        if not restyles:
-
-            return
-
-        cursor = QG.QTextCursor( document )
-
-        for ( position, image_format ) in restyles:
-
-            cursor.setPosition( position, QG.QTextCursor.MoveMode.MoveAnchor )
-            cursor.setPosition( position + 1, QG.QTextCursor.MoveMode.KeepAnchor )
-            cursor.setCharFormat( image_format )
+        HXTagWikiEmbeds.StyleEmbedImages( document )
 
 
     def _QueueTagSystemInfoFetch( self ):
@@ -811,78 +740,12 @@ class TagWikiPagePanel( ClientGUIScrolledPanels.ResizingScrolledPanel ):
 
             # --- resolve the page body's embed tokens ---
 
-            embed_results: dict = {}  # ref index -> hash | None
+            # the shared resolver (id / sha256 through the main db,
+            # kvmeta through the ext-service, one batched media-results
+            # read); every ref index ends up in here: MediaResult when
+            # it resolved to a known file, None when it did not
 
-            if embed_refs:
-
-                kvmeta_service = None
-
-                try:
-
-                    manager = HXBootstrap.GetManager()
-
-                    if manager is not None:
-
-                        kvmeta_service = manager.GetKVMeta()
-
-                except Exception:
-
-                    kvmeta_service = None
-
-                for ref in embed_refs:
-
-                    try:
-
-                        if ref.kind == 'id':
-
-                            hash_ids_to_hashes = CG.client_controller.Read( 'hash_ids_to_hashes', hash_ids = [ ref.file_id ] )
-
-                            embed_results[ ref.index ] = hash_ids_to_hashes.get( ref.file_id )
-
-                        elif ref.kind == 'sha256':
-
-                            embed_results[ ref.index ] = ref.GetHashBytes()
-
-                        elif ref.kind == 'kvmeta' and kvmeta_service is not None:
-
-                            spec = KVSearch.KVMetaSearchSpec( ref.kv_key, '=', ref.kv_value, True )
-
-                            hashes = KVSearch.ResolveSpecHashes( spec, kvmeta_service.FindHashes )
-
-                            embed_results[ ref.index ] = _PickEmbedHash( hashes )
-
-                        else:
-
-                            embed_results[ ref.index ] = None
-
-                    except Exception:
-
-                        embed_results[ ref.index ] = None
-
-            # one batched media-results read for every resolved hash
-            # (unknown / deleted files come back missing -> 'file not
-            # found' chips in the view)
-
-            # every ref index ends up in here: MediaResult when it
-            # resolved to a known file, None when it did not
-
-            embed_media: dict = { index: None for index in embed_results }
-
-            resolved = { index: h for ( index, h ) in embed_results.items() if h is not None }
-
-            if resolved:
-
-                try:
-
-                    media_results_for_embeds = CG.client_controller.Read( 'media_results', hashes = list( set( resolved.values() ) ) )
-
-                    media_by_hash = { media_result.GetHash(): media_result for media_result in media_results_for_embeds }
-
-                except Exception:
-
-                    media_by_hash = {}
-
-                embed_media.update( { index: media_by_hash.get( h ) for ( index, h ) in resolved.items() } )
+            embed_media: dict = HXTagWikiEmbeds.ResolveRefsToMedia( embed_refs )
 
             return {
                 'siblings' : siblings,
@@ -956,75 +819,20 @@ class TagWikiPagePanel( ClientGUIScrolledPanels.ResizingScrolledPanel ):
 
 
     def _QueueThumbnailJobsFor( self, browser, jobs, pixmaps, in_flight ):
-        """The shared per-thumbnail async load.
+        """The per-thumbnail async load, on the shared implementation
+        (0.7.0: the browser preview and the preview tab render embeds
+        too, so the loader lives in hx.ui.HXTagWikiEmbeds)."""
 
-        `jobs` yields ( key, resource_name, media_result ); `pixmaps` /
-        `in_flight` are the caller's per-group bookkeeping dicts (keyed
-        by the same key). Every pixmap is padded into a transparent
-        96x96 square so the box reserved in the document never distorts
-        or reflows on arrival.
-        """
+        generation = self._tag_system_generation
 
-        for ( key, resource_name, media_result ) in jobs:
-
-            if key in pixmaps or key in in_flight:
-
-                continue
-
-            in_flight.add( key )
-
-            generation = self._tag_system_generation
-
-            def work_callable( media_result = media_result ):
-
-                thumbnail_hydrus_bmp = CG.client_controller.thumbnails_cache.GetThumbnail( media_result )
-
-                return thumbnail_hydrus_bmp
-
-            def publish_callable( thumbnail_hydrus_bmp, key = key, resource_name = resource_name, browser = browser, generation = generation ):
-
-                if generation != self._tag_system_generation:
-
-                    return
-
-                in_flight.discard( key )
-
-                try:
-
-                    pixmap = thumbnail_hydrus_bmp.GetQtPixmap()
-
-                    scaled = pixmap.scaled( THUMB_DISPLAY_SIZE, THUMB_DISPLAY_SIZE, QC.Qt.AspectRatioMode.KeepAspectRatio, QC.Qt.TransformationMode.SmoothTransformation )
-
-                    square = QG.QPixmap( THUMB_DISPLAY_SIZE, THUMB_DISPLAY_SIZE )
-
-                    square.fill( QC.Qt.GlobalColor.transparent )
-
-                    painter = QG.QPainter( square )
-
-                    painter.drawPixmap( ( THUMB_DISPLAY_SIZE - scaled.width() ) // 2, ( THUMB_DISPLAY_SIZE - scaled.height() ) // 2, scaled )
-
-                    painter.end()
-
-
-                except Exception:
-
-                    return
-
-                pixmaps[ key ] = square
-
-                browser.document().addResource( QG.QTextDocument.ResourceType.ImageResource, QC.QUrl( resource_name ), square )
-
-                # the layout already reserved the box, a repaint is enough
-
-                viewport = browser.viewport()
-
-                if viewport is not None:
-
-                    viewport.update()
-
-            job = ClientGUIAsync.AsyncQtJob( self, work_callable, publish_callable )
-
-            job.start()
+        HXTagWikiEmbeds.QueueThumbnailLoads(
+            self,
+            browser,
+            jobs,
+            pixmaps,
+            in_flight,
+            lambda: generation == self._tag_system_generation
+        )
 
 
     # --- events ---
@@ -1170,6 +978,19 @@ class TagWikiPagePanel( ClientGUIScrolledPanels.ResizingScrolledPanel ):
 
 
     def _RenderPreview( self ):
+        """Render the unsaved edit fields, file embeds included (0.7.0).
+
+        The preview re-renders on every switch to the preview tab (not
+        per keystroke), so the embed pipeline of the view tab works
+        here too: reserved image boxes now, async resolution and
+        thumbnail loads right after, 'file not found' chips for refs
+        that resolve to nothing. Lookups and pixmaps are cached by the
+        embed's spec text, so re-rendering the same body is free.
+        """
+
+        self._preview_generation += 1
+
+        generation = self._preview_generation
 
         title = self._title_input.text().strip() or ( self._tag or 'the tag' )
         other_names = self._other_names_input.text().strip()
@@ -1181,19 +1002,138 @@ class TagWikiPagePanel( ClientGUIScrolledPanels.ResizingScrolledPanel ):
 
             header_bits.append( f'*other names: {other_names}*' )
 
-        # the preview renders the same prepared markdown as the view
-        # tab (so [[tag]] links are live and clickable) but shows file
-        # embeds as small chips -- resolving thumbnails would race the
-        # per-keystroke preview re-render
+        def render_embed( ref ):
 
-        ( prepared_body, unused_embeds ) = TagWikiViewBlocks.PrepareBodyMarkdown(
-            body,
-            lambda ref: ref.GetPlaceholderMarkup()
-        )
+            if ref.raw in self._preview_media_cache and self._preview_media_cache[ ref.raw ] is None:
+
+                return ref.GetPlaceholderMarkup( 'file not found' )
+
+            return ref.GetImageMarkup()
+
+        ( prepared_body, self._preview_embeds ) = TagWikiViewBlocks.PrepareBodyMarkdown( body, render_embed )
 
         markdown = '\n\n'.join( header_bits ) + '\n\n---\n\n' + ( prepared_body if body.strip() else '*the body is empty*' )
 
         self._preview_browser.setMarkdown( markdown )
+
+        # the fresh document needs its resources back (and its embed
+        # boxes + anchors), exactly like the view document
+
+        document = self._preview_browser.document()
+
+        for ref in self._preview_embeds:
+
+            pixmap = self._preview_pixmaps.get( ref.raw )
+
+            if pixmap is not None:
+
+                document.addResource( QG.QTextDocument.ResourceType.ImageResource, QC.QUrl( TagWikiViewBlocks.BuildEmbedImageName( ref.index ) ), pixmap )
+
+        HXTagWikiEmbeds.StyleEmbedImages( document )
+
+        self._QueuePreviewEmbedResolve( generation )
+
+        self._QueuePreviewThumbnailLoads( generation )
+
+
+    def _QueuePreviewEmbedResolve( self, generation ):
+        """Async: resolve the preview body's still-unknown embed refs."""
+
+        unresolved = [ ref for ref in self._preview_embeds if ref.raw not in self._preview_media_cache ]
+
+        if not unresolved or self._preview_resolving:
+
+            return
+
+        self._preview_resolving = True
+
+        def work_callable():
+
+            return HXTagWikiEmbeds.ResolveRefsToMedia( unresolved )
+
+        def publish_callable( embed_media ):
+
+            if generation != self._preview_generation:
+
+                return # a newer preview render (or a destroy) happened
+
+            self._preview_resolving = False
+
+            for ref in unresolved:
+
+                self._preview_media_cache[ ref.raw ] = embed_media.get( ref.index )
+
+            # re-render: 'file not found' chips appear for dead refs,
+            # resolved refs keep their boxes and now load thumbnails
+
+            self._RenderPreview()
+
+        job = ClientGUIAsync.AsyncQtJob( self, work_callable, publish_callable )
+
+        job.start()
+
+
+    def _QueuePreviewThumbnailLoads( self, generation ):
+        """Async: one thumbnail job per resolved preview embed."""
+
+        jobs = (
+            ( ref.raw, TagWikiViewBlocks.BuildEmbedImageName( ref.index ), self._preview_media_cache[ ref.raw ] )
+            for ref in self._preview_embeds
+            if self._preview_media_cache.get( ref.raw ) is not None
+        )
+
+        HXTagWikiEmbeds.QueueThumbnailLoads(
+            self,
+            self._preview_browser,
+            jobs,
+            self._preview_pixmaps,
+            self._preview_thumb_in_flight,
+            lambda: generation == self._preview_generation
+        )
+
+
+    def _PreviewAnchorClicked( self, url ):
+        """Route the custom link schemes used inside the preview document.
+
+        Same routing as the view tab, only the embed lookups go through
+        the preview's own media cache.
+        """
+
+        href = url.toString()
+
+        tag = TagWikiViewBlocks.DecodeTagHref( href )
+
+        if tag:
+
+            from hx.ui import HXUIActions
+
+            HXUIActions.LaunchTagWikiPage( self, tag, tag_service_key = self._current_service_key )
+
+            return
+
+        embed_index = TagWikiViewBlocks.ParseEmbedHref( href )
+
+        if embed_index is not None:
+
+            for ref in self._preview_embeds:
+
+                if ref.index == embed_index:
+
+                    media_result = self._preview_media_cache.get( ref.raw )
+
+                    if media_result is not None:
+
+                        self._OpenFileSearchPage( initial_hashes = ( media_result.GetHash(), ) )
+
+                    return
+
+            return
+
+        if href.startswith( 'http://' ) or href.startswith( 'https://' ):
+
+            from hydrus.client.gui.executables import ClientGUIExecutableActions
+
+            ClientGUIExecutableActions.OpenExternallyURLDefault( self, href )
 
 
     def _ShowMarkdownHelp( self ):
