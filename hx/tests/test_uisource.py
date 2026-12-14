@@ -11,6 +11,8 @@ The hx.ui modules cannot be imported outside a full hydrus+Qt install,
 so these tests read the sources directly and check the risky patterns.
 """
 
+import ast
+import builtins
 import pathlib
 import re
 import unittest
@@ -80,7 +82,14 @@ class TestUISources( unittest.TestCase ):
 
         funnel = source.split( 'def _LaunchNullipotentDialog' )[1].split( '\ndef ' )[0]
 
-        self.assertIn( '_EnsureFrameLocationRegistered( frame_key )', funnel )
+        # 0.5.1 regression: this used to assert the substring
+        # '_EnsureFrameLocationRegistered( frame_key )', which also matches
+        # the broken bare call (the qualified call contains it), so a
+        # NameError shipped in 0.5.0. require the fully qualified call now
+
+        self.assertIn( 'HXUISettings.EnsureFrameLocationRegistered( frame_key )', funnel )
+
+        self.assertNotIn( '\n    _EnsureFrameLocationRegistered(', funnel )
 
         # and DialogNullipotent is only ever created inside the funnel,
         # so every hx dialog passes the seeding
@@ -118,6 +127,73 @@ class TestUISources( unittest.TestCase ):
                 ),
                 f"frame key '{frame_key}' does not reach _LaunchNullipotentDialog or HXUISettings.EnsureFrameLocationRegistered"
             )
+
+
+    def test_no_bare_call_to_undefined_name( self ):
+
+        # 0.5.1 regression: _LaunchNullipotentDialog called
+        # _EnsureFrameLocationRegistered( frame_key ) -- a bare name that
+        # is only defined in HXUISettings, so every nullipotent dialog
+        # (services, kvmeta browser, tagwiki browser, about, disclaimer,
+        # tag wiki page, manage kvmeta) died with NameError on open.
+        #
+        # parse each hx.ui source and fail on any call ``foo(...)`` whose
+        # ``foo`` is not defined/imported anywhere in that module. this
+        # catches dropped module prefixes at assemble time.
+
+        defined_builtins = set( dir( builtins ) )
+
+        for ( filename, source ) in _UI_SOURCES.items():
+
+            tree = ast.parse( source )
+
+            defined = set( defined_builtins )
+
+            for node in ast.walk( tree ):
+
+                if isinstance( node, ( ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef ) ):
+
+                    defined.add( node.name )
+
+                elif isinstance( node, ast.Import ):
+
+                    for alias in node.names:
+
+                        defined.add( ( alias.asname or alias.name ).split( '.' )[0] )
+
+                elif isinstance( node, ast.ImportFrom ):
+
+                    for alias in node.names:
+
+                        if alias.name != '*':
+
+                            defined.add( alias.asname or alias.name )
+
+                elif isinstance( node, ast.arg ):
+
+                    defined.add( node.arg )
+
+                elif isinstance( node, ast.Name ) and isinstance( node.ctx, ast.Store ):
+
+                    defined.add( node.id )
+
+                elif isinstance( node, ( ast.Global, ast.Nonlocal ) ):
+
+                    defined.update( node.names )
+
+                elif isinstance( node, ast.ExceptHandler ) and node.name:
+
+                    defined.add( node.name )
+
+            for node in ast.walk( tree ):
+
+                if isinstance( node, ast.Call ) and isinstance( node.func, ast.Name ):
+
+                    self.assertIn(
+                        node.func.id,
+                        defined,
+                        f"{filename}: call to undefined name '{node.func.id}' at line {node.lineno}"
+                    )
 
 
 if __name__ == '__main__':

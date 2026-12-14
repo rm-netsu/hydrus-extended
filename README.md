@@ -370,6 +370,14 @@ python tools/kvmeta_cli.py --db-dir db purge-orphans   # cleans entries for hash
 
 ## Version history
 
+- **0.5.1** — **hotfix**: every nullipotent dialog died on open with
+  `NameError: name '_EnsureFrameLocationRegistered' is not defined` —
+  `extended services`, the kvmeta browser, the tagwiki browser, a wiki
+  page, `manage key-value metadata`, about and the disclaimer were all
+  affected (the frame-location seeding call from 0.5.0 had lost its
+  `HXUISettings.` module prefix). Fixed; a new static ui-source test now
+  parses every `hx/ui` module and fails the build on any call to an
+  undefined name, so a dropped prefix can never ship again.
 - **0.5.0** — **kvmeta icon rules on thumbnails**: a new `extended →
   kvmeta icon rules` dialog manages ordered rules of *kvmeta match +
   svg icon* (stock shapes or custom svg, live match validation and a

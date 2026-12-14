@@ -132,7 +132,13 @@ def _ShowFirstRunDisclaimerIfNeeded( frame ) -> None:
 
 def _LaunchNullipotentDialog( win, title: str, frame_key: str, panel_factory ):
 
-    _EnsureFrameLocationRegistered( frame_key )
+    # 0.5.1 regression fix: this used to be a bare
+    # _EnsureFrameLocationRegistered( frame_key ) call, which raised
+    # NameError the moment any nullipotent dialog opened (services,
+    # kvmeta browser, tagwiki browser, ...). The function lives in
+    # HXUISettings, so call it there.
+
+    HXUISettings.EnsureFrameLocationRegistered( frame_key )
 
     with ClientGUITopLevelWindowsPanels.DialogNullipotent( win, title, frame_key = frame_key ) as dlg:
 
