@@ -1194,7 +1194,13 @@ def CmdRegeneratePatch( manifest: dict, assembled_file: str ) -> None:
 
 def CmdInfo( manifest: dict ) -> None:
 
-    print( f"name          : {manifest['name']} {manifest['version']}" )
+    # 0.7.0: hxmanifest no longer carries name / technical_name /
+    # description / license -- the product name lives in hx/__init__.py
+    # (HX_NAME) and the license in the per-file headers + README
+
+    import hx
+
+    print( f"name          : {hx.HX_NAME} {manifest['version']}" )
     print( f"upstream      : {manifest['upstream']['repo']} @ {manifest['upstream']['tag']}" )
     print( f"tarball sha256: {manifest['upstream']['sha256']}" )
     print( f"services      : {', '.join( f'{k} {v}' for ( k, v ) in manifest['services'].items() )}" )
