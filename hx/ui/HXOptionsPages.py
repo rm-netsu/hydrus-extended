@@ -246,7 +246,8 @@ class KVMetaOptionsPanel( _ServiceOptionsPanelBase ):
 
 
 class TagWikiOptionsPanel( _ServiceOptionsPanelBase ):
-    """The tagwiki section: the page browser."""
+    """The tagwiki section: the page browser, the link navigation
+    default and the browser's page-list presentation."""
 
     def __init__( self, parent ):
 
@@ -255,6 +256,67 @@ class TagWikiOptionsPanel( _ServiceOptionsPanelBase ):
     def _BuildControls( self, service_box ):
 
         from hx.ui import HXUIActions
+        from hx.ui import HXTagWikiLinkNav
+
+        # the default click behaviour of [[tag]] links in the page
+        # viewer (0.7.0): same window + history, or a new dialog; the
+        # link context menu always offers the other choice
+
+        links_box = ClientGUICommon.StaticBox( service_box, 'tag links in the page viewer' )
+
+        self._link_navigation_choice = ClientGUICommon.BetterChoice( links_box )
+
+        for mode in ( HXTagWikiLinkNav.NAV_SAME_WINDOW, HXTagWikiLinkNav.NAV_NEW_WINDOW ):
+
+            self._link_navigation_choice.addItem( HXTagWikiLinkNav.NAV_LABELS[ mode ], mode )
+
+        self._link_navigation_choice.SetValue( HXTagWikiLinkNav.GetLinkNavigation() )
+
+        self._link_navigation_choice.setToolTip( ClientGUIFunctions.WrapToolTip(
+            "What a click on a [[tag]] link in a wiki page does. 'in this window' navigates the dialog and records a history entry (the back / forward buttons walk it); the right-click menu on a link always offers the other choice too."
+        ) )
+
+        links_box.Add( self._link_navigation_choice, CC.FLAGS_EXPAND_PERPENDICULAR )
+
+        service_box.Add( links_box, CC.FLAGS_EXPAND_SIZER_PERPENDICULAR )
+
+        # the browser's page list presentation -- the same setting the
+        # radio box above the list itself flips
+
+        from hx.ui import HXDialogTagWikiBrowser
+
+        list_box = ClientGUICommon.StaticBox( service_box, 'browser page list' )
+
+        self._list_mode_choice = ClientGUICommon.BetterChoice( list_box )
+
+        for ( label, mode ) in (
+            ( 'flat list', HXDialogTagWikiBrowser.LIST_MODE_FLAT ),
+            ( 'tree by namespace', HXDialogTagWikiBrowser.LIST_MODE_TREE ),
+        ):
+
+            self._list_mode_choice.addItem( label, mode )
+
+        try:
+
+            current_mode = HXUISettings.GetUISetting( HXDialogTagWikiBrowser.LIST_MODE_SETTING, HXDialogTagWikiBrowser.LIST_MODE_FLAT )
+
+        except Exception:
+
+            current_mode = HXDialogTagWikiBrowser.LIST_MODE_FLAT
+
+        if current_mode not in ( HXDialogTagWikiBrowser.LIST_MODE_FLAT, HXDialogTagWikiBrowser.LIST_MODE_TREE ):
+
+            current_mode = HXDialogTagWikiBrowser.LIST_MODE_FLAT
+
+        self._list_mode_choice.SetValue( current_mode )
+
+        self._list_mode_choice.setToolTip( ClientGUIFunctions.WrapToolTip(
+            "How the tagwiki browser lists its pages. The radio box above the list itself flips the same setting; an open browser picks the change up the next time it opens."
+        ) )
+
+        list_box.Add( self._list_mode_choice, CC.FLAGS_EXPAND_PERPENDICULAR )
+
+        service_box.Add( list_box, CC.FLAGS_EXPAND_SIZER_PERPENDICULAR )
 
         buttons = QW.QWidget( service_box )
 
@@ -274,3 +336,33 @@ class TagWikiOptionsPanel( _ServiceOptionsPanelBase ):
         hint.setWordWrap( True )
 
         service_box.Add( hint, CC.FLAGS_EXPAND_PERPENDICULAR )
+
+    def UpdateOptions( self ):
+
+        try:
+
+            from hx.ui import HXTagWikiLinkNav
+
+            mode = self._link_navigation_choice.GetValue()
+
+            if mode in ( HXTagWikiLinkNav.NAV_SAME_WINDOW, HXTagWikiLinkNav.NAV_NEW_WINDOW ):
+
+                HXTagWikiLinkNav.SetLinkNavigation( mode )
+
+        except Exception:
+
+            traceback.print_exc()
+
+        try:
+
+            from hx.ui import HXDialogTagWikiBrowser
+
+            mode = self._list_mode_choice.GetValue()
+
+            if mode in ( HXDialogTagWikiBrowser.LIST_MODE_FLAT, HXDialogTagWikiBrowser.LIST_MODE_TREE ):
+
+                HXUISettings.SetUISetting( HXDialogTagWikiBrowser.LIST_MODE_SETTING, mode )
+
+        except Exception:
+
+            traceback.print_exc()

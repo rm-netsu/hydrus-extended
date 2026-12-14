@@ -479,6 +479,77 @@ class TestUISources( unittest.TestCase ):
             browser
         )
 
+    def test_tagwiki_navigation_history_wiring( self ):
+
+        # 0.7.0: the page viewer keeps a back / forward history; tag
+        # links navigate in-window by default and the link context
+        # menu offers the other choice; the default is a setting
+
+        page = _UI_SOURCES[ 'HXDialogTagWikiPage.py' ]
+
+        # the two stacks, the buttons walking them
+
+        self.assertIn( 'self._nav_back: list = []', page )
+        self.assertIn( 'self._nav_forward: list = []', page )
+
+        self.assertIn( 'self._BackClicked )', page )
+        self.assertIn( 'self._ForwardClicked )', page )
+
+        # in-window navigation: push, clear the forward branch, rebind
+
+        navigate = page.split( 'def _NavigateToTag' )[1].split( '\n    def ' )[0]
+
+        self.assertIn( 'self._nav_back.append( ( self._tag, self._current_service_key ) )', navigate )
+
+        self.assertIn( 'self._nav_forward.clear()', navigate )
+
+        # clicks funnel through the setting-aware helper, in view AND
+        # preview documents
+
+        open_tag_link = page.split( 'def _OpenTagLink' )[1].split( '\n    def ' )[0]
+
+        self.assertIn( 'HXTagWikiLinkNav.GetLinkNavigation()', open_tag_link )
+
+        self.assertIn( 'NAV_NEW_WINDOW', open_tag_link )
+
+        self.assertIn( 'self._NavigateToTag( tag, self._current_service_key )', open_tag_link )
+
+        self.assertIn( 'self._OpenTagLink( tag )', page.split( 'def _AnchorClicked' )[1].split( '\n    def ' )[0] )
+
+        self.assertIn( 'self._OpenTagLink( tag )', page.split( 'def _PreviewAnchorClicked' )[1].split( '\n    def ' )[0] )
+
+        # the link context menu offers both choices on every link
+
+        context_menu = page.split( 'def _LinkContextMenu' )[1].split( '\n    def ' )[0]
+
+        self.assertIn( "'open here'", context_menu )
+        self.assertIn( "'open in a new window'", context_menu )
+        self.assertIn( 'self._NavigateToTag', context_menu )
+        self.assertIn( 'self._OpenTagInNewWindow', context_menu )
+
+        # the browsers are the subclass that reports right-clicked links
+
+        self.assertIn( 'class _WikiTextBrowser( QW.QTextBrowser ):', page )
+        self.assertIn( 'self.anchorAt( event.pos() )', page )
+
+        # the options page exposes the default
+
+        options = _UI_SOURCES[ 'HXOptionsPages.py' ]
+
+        self.assertIn( 'HXTagWikiLinkNav.SetLinkNavigation( mode )', options )
+
+        self.assertIn( 'HXTagWikiLinkNav.NAV_LABELS', options )
+
+        # and the setting module itself stays pure
+
+        linknav = _UI_SOURCES[ 'HXTagWikiLinkNav.py' ]
+
+        self.assertNotIn( 'from qtpy import', linknav )
+        self.assertNotIn( 'from hydrus', linknav )
+
+        self.assertIn( "NAV_SAME_WINDOW = 'same_window'", linknav )
+        self.assertIn( "NAV_NEW_WINDOW = 'new_window'", linknav )
+
     def test_settings_sections_registry_is_pure( self ):
 
         # the service-section registry must stay importable without Qt

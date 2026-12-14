@@ -55,6 +55,7 @@ from hydrus.client.gui import ClientGUIAsync
 from hydrus.client.gui import ClientGUIDialogsMessage
 from hydrus.client.gui import ClientGUIDialogsQuick
 from hydrus.client.gui import ClientGUIFunctions
+from hydrus.client.gui import ClientGUIMenus
 from hydrus.client.gui import QtPorting as QP
 from hydrus.client.gui.panels import ClientGUIScrolledPanels
 from hydrus.client.gui.widgets import ClientGUICommon
@@ -87,6 +88,36 @@ def _GetLocalTagDomains() -> list:
     return [ ( service.GetServiceKey(), service.GetName() ) for service in services ]
 
 
+class _WikiTextBrowser( QW.QTextBrowser ):
+    """A QTextBrowser that reports right-clicks on its links.
+
+    The plain widget only reacts to left clicks; the page viewer's link
+    context menu ('open here' / 'open in a new window') needs the
+    anchor under the cursor, which is exactly what anchorAt() answers.
+    """
+
+    def __init__( self, parent, link_context_menu_callback = None ):
+
+        super().__init__( parent )
+
+        self._link_context_menu_callback = link_context_menu_callback
+
+
+    def contextMenuEvent( self, event ):
+
+        href = self.anchorAt( event.pos() )
+
+        if href and self._link_context_menu_callback is not None:
+
+            self._link_context_menu_callback( event.globalPos(), href )
+
+            event.accept()
+
+            return
+
+        super().contextMenuEvent( event )
+
+
 class TagWikiPagePanel( ClientGUIScrolledPanels.ResizingScrolledPanel ):
 
     def __init__( self, parent, tagwiki_service, tag = '', tag_service_key = None ):
@@ -106,6 +137,13 @@ class TagWikiPagePanel( ClientGUIScrolledPanels.ResizingScrolledPanel ):
         self._domain_stats: dict = {}
 
         self._current_service_key = None
+
+        # --- navigation history (0.7.0): every in-window tag jump is
+        # remembered as ( tag, tag domain key ), like a browser's
+        # back / forward stacks ---
+
+        self._nav_back: list = []
+        self._nav_forward: list = []
 
         # --- state derived from the main tag system (async) ---
 
@@ -184,7 +222,7 @@ class TagWikiPagePanel( ClientGUIScrolledPanels.ResizingScrolledPanel ):
 
         # --- view tab ---
 
-        self._view_browser = QW.QTextBrowser( self )
+        self._view_browser = _WikiTextBrowser( self, self._LinkContextMenu )
         self._view_browser.setOpenExternalLinks( False )
         self._view_browser.setOpenLinks( False )
         self._view_browser.setReadOnly( True )
@@ -199,6 +237,14 @@ class TagWikiPagePanel( ClientGUIScrolledPanels.ResizingScrolledPanel ):
 
         self._delete_button = ClientGUICommon.BetterButton( self, 'delete page', self._DeleteClicked )
         self._delete_button.setToolTip( ClientGUIFunctions.WrapToolTip( 'Delete this page from the selected tag domain. Other domains keep their pages.' ) )
+
+        # --- navigation history (0.7.0) ---
+
+        self._back_button = ClientGUICommon.BetterButton( self, '\u2190 back', self._BackClicked )
+        self._back_button.setToolTip( ClientGUIFunctions.WrapToolTip( 'Go back to the wiki page you came from (in-window tag navigation keeps a history).' ) )
+
+        self._forward_button = ClientGUICommon.BetterButton( self, 'forward \u2192', self._ForwardClicked )
+        self._forward_button.setToolTip( ClientGUIFunctions.WrapToolTip( 'Go forward again after going back.' ) )
 
         # --- edit tab ---
 
@@ -221,7 +267,7 @@ class TagWikiPagePanel( ClientGUIScrolledPanels.ResizingScrolledPanel ):
 
         # --- preview tab ---
 
-        self._preview_browser = QW.QTextBrowser( self )
+        self._preview_browser = _WikiTextBrowser( self, self._LinkContextMenu )
         self._preview_browser.setOpenExternalLinks( False )
         self._preview_browser.setOpenLinks( False )
         self._preview_browser.setReadOnly( True )
@@ -320,12 +366,32 @@ class TagWikiPagePanel( ClientGUIScrolledPanels.ResizingScrolledPanel ):
         vbox = QP.VBoxLayout()
 
         QP.AddToLayout( vbox, self._info_label, CC.FLAGS_EXPAND_PERPENDICULAR )
+
+        # the back / forward row (hidden while creating -- there is
+        # nothing to navigate yet)
+
+        self._nav_row = QP.HBoxLayout()
+
+        QP.AddToLayout( self._nav_row, self._back_button, CC.FLAGS_CENTER_PERPENDICULAR )
+        QP.AddToLayout( self._nav_row, self._forward_button, CC.FLAGS_CENTER_PERPENDICULAR )
+        QP.AddToLayout( self._nav_row, QW.QWidget( self ), CC.FLAGS_EXPAND_BOTH_WAYS )
+
+        self._nav_row_widget = QW.QWidget( self )
+
+        self._nav_row_widget.setLayout( self._nav_row )
+
+        self._nav_row_widget.setVisible( not self._creating )
+
+        QP.AddToLayout( vbox, self._nav_row_widget, CC.FLAGS_EXPAND_PERPENDICULAR )
+
         QP.AddToLayout( vbox, binding_grid, CC.FLAGS_EXPAND_PERPENDICULAR )
         QP.AddToLayout( vbox, self._tabs, CC.FLAGS_EXPAND_BOTH_WAYS )
 
         self.widget().setLayout( vbox )
 
         #
+
+        self._UpdateNavButtons()
 
         self._Reload( select_service_key = tag_service_key )
 
@@ -343,6 +409,173 @@ class TagWikiPagePanel( ClientGUIScrolledPanels.ResizingScrolledPanel ):
         self._tag_system_generation += 1
 
         self._preview_generation += 1
+
+
+    # --- navigation history (0.7.0) ---
+
+    def _NavigateToTag( self, tag, service_key = None ):
+        """Open another tag's wiki page IN THIS dialog (0.7.0 default).
+
+        The current ( tag, tag domain ) is pushed onto the back stack,
+        the forward stack is cleared (a new jump always forgets the
+        old forward branch), and the dialog rebinds to the new tag --
+        same as opening a fresh dialog, only in place.
+        """
+
+        try:
+
+            from hydrus.core import HydrusTags
+
+            tag = HydrusTags.CleanTag( tag )
+
+        except Exception:
+
+            pass
+
+        tag = ( tag or '' ).strip().lower()
+
+        if not tag or tag == self._tag:
+
+            return
+
+        if not self._creating:
+
+            self._nav_back.append( ( self._tag, self._current_service_key ) )
+
+        self._nav_forward.clear()
+
+        self._LoadTag( tag, service_key )
+
+
+    def _LoadTag( self, tag, service_key = None ):
+        """Rebind the whole dialog to another tag (history navigation)."""
+
+        self._tag = tag
+
+        if self._creating:
+
+            self._FixTagRow( tag )
+
+        self._nav_row_widget.setVisible( True )
+
+        try:
+
+            self.window().setWindowTitle( f'tag wiki -- {tag}' )
+
+        except Exception:
+
+            pass
+
+        self._Reload( select_service_key = service_key )
+
+        self._UpdateNavButtons()
+
+
+    def _FixTagRow( self, tag: str ):
+        """A creating dialog just got its tag: swap the tag input for
+        the read-only label (shared by save and in-window navigation)."""
+
+        self._creating = False
+
+        if self._tag_label is None and self._tag_input is not None:
+
+            self._tag_label = ClientGUICommon.BetterStaticText( self, tag )
+
+            self._binding_grid.replaceWidget( self._tag_input, self._tag_label )
+
+            self._tag_input.deleteLater()
+
+            self._tag_input = None
+
+
+    def _BackClicked( self ):
+
+        if not self._nav_back:
+
+            return
+
+        ( tag, service_key ) = self._nav_back.pop()
+
+        self._nav_forward.append( ( self._tag, self._current_service_key ) )
+
+        self._LoadTag( tag, service_key )
+
+
+    def _ForwardClicked( self ):
+
+        if not self._nav_forward:
+
+            return
+
+        ( tag, service_key ) = self._nav_forward.pop()
+
+        self._nav_back.append( ( self._tag, self._current_service_key ) )
+
+        self._LoadTag( tag, service_key )
+
+
+    def _UpdateNavButtons( self ):
+
+        self._back_button.setEnabled( bool( self._nav_back ) )
+
+        self._forward_button.setEnabled( bool( self._nav_forward ) )
+
+
+    def _OpenTagLink( self, tag ):
+        """A ``[[tag]]`` link was clicked: same window by default (the
+        click becomes a history entry), a new window when the tagwiki
+        options say so. The link context menu offers the other choice
+        whatever the default is."""
+
+        from hx.ui import HXTagWikiLinkNav
+
+        if HXTagWikiLinkNav.GetLinkNavigation() == HXTagWikiLinkNav.NAV_NEW_WINDOW:
+
+            self._OpenTagInNewWindow( tag )
+
+        else:
+
+            self._NavigateToTag( tag, self._current_service_key )
+
+
+    def _OpenTagInNewWindow( self, tag ):
+
+        from hx.ui import HXUIActions
+
+        HXUIActions.LaunchTagWikiPage( self, tag, tag_service_key = self._current_service_key )
+
+
+    def _LinkContextMenu( self, global_pos, href ):
+        """The right-click menu on a link in the view / preview
+        document: for tag links, both navigation choices (whichever is
+        not the default is the point of the menu)."""
+
+        tag = TagWikiViewBlocks.DecodeTagHref( href )
+
+        if not tag:
+
+            return
+
+        menu = ClientGUIMenus.GenerateMenu( self )
+
+        ClientGUIMenus.AppendMenuItem(
+            menu,
+            'open here',
+            f"Open the wiki page of '{tag}' in this window (it becomes a history entry).",
+            self._NavigateToTag,
+            tag,
+            self._current_service_key
+        )
+
+        ClientGUIMenus.AppendMenuItem(
+            menu,
+            'open in a new window',
+            f"Open the wiki page of '{tag}' in its own dialog.",
+            self._OpenTagInNewWindow,
+            tag
+        )
+
+        ClientGUIMenus.PopupMenu( self, menu )
 
 
     # --- data ---
@@ -893,9 +1126,7 @@ class TagWikiPagePanel( ClientGUIScrolledPanels.ResizingScrolledPanel ):
 
         if tag:
 
-            from hx.ui import HXUIActions
-
-            HXUIActions.LaunchTagWikiPage( self, tag, tag_service_key = self._current_service_key )
+            self._OpenTagLink( tag )
 
             return
 
@@ -1105,9 +1336,7 @@ class TagWikiPagePanel( ClientGUIScrolledPanels.ResizingScrolledPanel ):
 
         if tag:
 
-            from hx.ui import HXUIActions
-
-            HXUIActions.LaunchTagWikiPage( self, tag, tag_service_key = self._current_service_key )
+            self._OpenTagLink( tag )
 
             return
 
@@ -1186,16 +1415,10 @@ class TagWikiPagePanel( ClientGUIScrolledPanels.ResizingScrolledPanel ):
         if self._creating:
 
             self._tag = tag
-            self._creating = False
 
-            if self._tag_label is None and self._tag_input is not None:
+            self._FixTagRow( tag )
 
-                self._tag_label = ClientGUICommon.BetterStaticText( self, self._tag )
-
-                self._binding_grid.replaceWidget( self._tag_input, self._tag_label )
-
-                self._tag_input.deleteLater()
-                self._tag_input = None
+            self._nav_row_widget.setVisible( True )
 
         def callback( page, error ):
 
