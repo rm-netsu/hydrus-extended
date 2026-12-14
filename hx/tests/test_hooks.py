@@ -364,6 +364,50 @@ class TestKVMetaSearchHooks( unittest.TestCase ):
         self.assertFalse( HXHooks.IsKVMetaPredicateText( 'system:everything' ) )
         self.assertFalse( HXHooks.IsKVMetaPredicateText( 'blue eyes' ) )
 
+
+    def test_is_kvmeta_search_predicate( self ):
+
+        # the 0.6.0 gui-funnel hook: only fully-valid kvmeta LABEL
+        # predicates count; summary labels, tags and malformed text do
+        # not (the funnels keep dropping those)
+
+        LABEL = _FakePredicate.PREDICATE_TYPE_LABEL
+
+        good = [
+            _FakePredicate( LABEL, 'hx.kvmeta:rating.score' ),
+            _FakePredicate( LABEL, 'hx.kvmeta:rating.score=10' ),
+            _FakePredicate( LABEL, '-hx.kvmeta:source.is-low-quality=true' ),
+            _FakePredicate( LABEL, 'hx.kvmeta:rating.score>=8' ),
+        ]
+
+        bad = [
+            _FakePredicate( LABEL, 'character tags' + chr( 0x2026 ) ),
+            _FakePredicate( LABEL, 'system:everything' ),
+            _FakePredicate( LABEL, 'hx.kvmeta:' ),
+            _FakePredicate( LABEL, 'hx.kvmeta:BAD KEY' ),
+            _FakePredicate( LABEL, 'hx.kvmeta:k>=not-a-number' ),
+            _FakePredicate( 99, 'hx.kvmeta:key' ),
+            _FakePredicate( 99, 'dog' ),
+        ]
+
+        with mock.patch.dict( sys.modules, _MakeHydrusSearchStub() ):
+
+            for predicate in good:
+
+                self.assertTrue( HXHooks.IsKVMetaSearchPredicate( predicate ), predicate.value )
+
+            for predicate in bad:
+
+                self.assertFalse( HXHooks.IsKVMetaSearchPredicate( predicate ), predicate.value )
+
+            # non-string values never explode the hook
+
+            self.assertFalse( HXHooks.IsKVMetaSearchPredicate( _FakePredicate( LABEL, None ) ) )
+
+            exploding = types.SimpleNamespace( GetValue = lambda: 1 / 0, GetType = lambda: LABEL )
+
+            self.assertFalse( HXHooks.IsKVMetaSearchPredicate( exploding ) )
+
     def test_parse_returns_label_predicate( self ):
 
         output = io.StringIO()

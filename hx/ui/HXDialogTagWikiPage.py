@@ -17,10 +17,11 @@ One dialog per tag, with three tabs:
 The page body itself may reference other tags and files:
 
   [[tag]] / [[tag|display text]]   a link to that tag's wiki page
-  id:123                           an inline thumbnail of that file
-  sha256:<64 hex chars>            ditto, by sha256 hash
-  kvmeta:<key>:<value>             ditto, the newest file whose kvmeta
-                                   <key> equals <value>
+  ![[id:123]]                      an inline thumbnail of that file
+  ![[sha256:<64 hex chars>]]       ditto, by sha256 hash
+  ![[kvmeta:<key>:<value>]]        ditto, the newest file whose kvmeta
+                                   <key> equals <value> (the value is
+                                   everything up to the closing ']]')
 
 Tag links work everywhere the body renders (view + preview); embedded
 thumbnails are resolved and fetched for the view tab -- the preview

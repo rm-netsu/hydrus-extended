@@ -142,6 +142,44 @@ def IsKVMetaPredicateText( text ) -> bool:
     return KVSearch.IsPredicateText( text )
 
 
+def IsKVMetaSearchPredicate( predicate ) -> bool:
+
+    """Patch hook (ClientGUISearch.FilterAndConvertLabelPredicates,
+    ClientGUIListBoxesData.ListBoxItemPredicate.GetSearchPredicates):
+    is this hydrus Predicate one of ours?
+
+    hx.kvmeta: predicates ride as PREDICATE_TYPE_LABEL (that is how they
+    survive serialisation), and both of those upstream funnels DROP
+    label predicates -- which made every kvmeta predicate vanish the
+    moment it was clicked in the autocomplete / opened in a new page.
+    Only a fully-valid kvmeta text counts: the plain 'character tags
+    (5)'-style summary labels stay dropped.
+    """
+
+    try:
+
+        value = predicate.GetValue()
+
+        if not isinstance( value, str ) or predicate.GetType() != _GetLabelPredicateType():
+
+            return False
+
+        from hx.services.kvmeta import KVSearch
+
+        return KVSearch.IsPredicateText( value ) and KVSearch.ParsePredicateText( value ) is not None
+
+    except Exception:
+
+        return False
+
+
+def _GetLabelPredicateType():
+
+    from hydrus.client.search import ClientSearchPredicate
+
+    return ClientSearchPredicate.PREDICATE_TYPE_LABEL
+
+
 def ParseKVMetaPredicateString( text ):
 
     """Patch hook (ClientSearchParseSystemPredicates): parse one search

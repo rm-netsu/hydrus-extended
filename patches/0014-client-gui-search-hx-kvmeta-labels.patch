@@ -1,0 +1,35 @@
+# Hydrus Extended -- hx.kvmeta: label predicates survive the gui search funnel
+#
+# Part of the thin-fork patch layer over upstream hydrus (v698).
+# Applies to: hydrus/client/gui/search/ClientGUISearch.py
+# Purpose: FilterAndConvertLabelPredicates drops every PREDICATE_TYPE_LABEL; hx.kvmeta: predicates are label-type, so they vanished when clicked in the autocomplete / opened in a new page -- keep ours
+#
+# This patch only adds a guarded hook into `hx` (Hydrus Extended). All
+# logic lives in the hx/ package; every hook is wrapped so a failure
+# inside the extension can never break the vanilla client.
+--- a/hydrus/client/gui/search/ClientGUISearch.py
++++ b/hydrus/client/gui/search/ClientGUISearch.py
+@@ -123,17 +123,22 @@
+     for predicate in predicates:
+         
+         predicate = predicate.GetCountlessCopy()
+         
+         predicate_type = predicate.GetType()
+         
+         if predicate_type in ( ClientSearchPredicate.PREDICATE_TYPE_LABEL, ClientSearchPredicate.PREDICATE_TYPE_PARENT ):
+             
+-            continue
++            # added by Hydrus Extended -- 'hx.kvmeta:' label predicates are real search predicates
++            import hx
++            
++            if not hx.HXHooks.IsKVMetaSearchPredicate( predicate ):
++            
++                continue
+             
+         elif predicate_type == ClientSearchPredicate.PREDICATE_TYPE_SYSTEM_UNTAGGED:
+             
+             predicate = ClientSearchPredicate.Predicate( ClientSearchPredicate.PREDICATE_TYPE_SYSTEM_NUM_TAGS, ( '*', '=', 0 ) )
+             
+         
+         good_predicates.append( predicate )
+         

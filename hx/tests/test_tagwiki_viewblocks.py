@@ -414,41 +414,72 @@ class TestEmbedParsing( unittest.TestCase ):
 
     def test_id_embed( self ):
 
-        ( prepared, ref ) = self._One( 'the original id:123!' )
+        ( prepared, ref ) = self._One( 'the original ![[id:123]]!' )
 
         self.assertEqual( ref.kind, 'id' )
         self.assertEqual( ref.file_id, 123 )
         self.assertEqual( ref.raw, 'id:123' )
-        self.assertEqual( prepared, f'the original ![id:123](hxembedimg://0)!' )
+
+        # the alt text shows the spec text (escaped for markdown)
+
+        self.assertEqual( prepared, 'the original ![id:123](hxembedimg://0)!' )
+
+
+    def test_old_bare_token_syntax_is_literal_now( self ):
+
+        # 0.6.0: the bare 'id:123' / 'sha256:...' / 'kvmeta:...' forms
+        # are plain text; embeds need the '![[...]]' wrapper
+
+        for body in ( 'the original id:123!', f'see sha256:{self.SHA}.', 'src kvmeta:art.source:deviantart end' ):
+
+            ( prepared, embeds ) = TWB.PrepareBodyMarkdown( body )
+
+            self.assertEqual( prepared, body, body )
+
+            self.assertEqual( embeds, [], body )
 
 
     def test_id_boundaries( self ):
 
-        for body in ( 'pid:123', 'uuid:123', 'id:', 'id:abc', 'myid:12', 'xid:34' ):
+        # an '![[...]]' inner that is not a valid spec stays literal
+
+        for body in ( 'pid:123', '![[id:]]', '![[id:abc]]', '![[id:12345678901234567890]]', 'myid:12', 'xid:34' ):
 
             ( prepared, embeds ) = TWB.PrepareBodyMarkdown( body )
 
             self.assertEqual( embeds, [], body )
 
 
+    def test_unknown_embed_inner_stays_literal( self ):
+
+        # no half-render: the '!' must not detach into a stray tag link
+
+        ( prepared, embeds ) = TWB.PrepareBodyMarkdown( 'look ![[species:dog]] here' )
+
+        self.assertEqual( prepared, 'look ![[species:dog]] here' )
+
+        self.assertEqual( embeds, [] )
+
+
     def test_sha256_embed( self ):
 
-        ( prepared, ref ) = self._One( f'see sha256:{self.SHA}.' )
+        ( prepared, ref ) = self._One( f'see ![[sha256:{self.SHA}]].' )
 
         self.assertEqual( ref.kind, 'sha256' )
         self.assertEqual( ref.hash_hex, self.SHA )
         self.assertEqual( ref.GetHashBytes(), self.SHA_BYTES )
+        self.assertEqual( ref.raw, f'sha256:{self.SHA}' )
 
         # uppercase hex is accepted and normalised
 
-        ( prepared2, ref2 ) = self._One( f'sha256:{self.SHA.upper()}' )
+        ( prepared2, ref2 ) = self._One( f'![[sha256:{self.SHA.upper()}]]' )
 
         self.assertEqual( ref2.hash_hex, self.SHA )
 
 
     def test_sha256_length_strict( self ):
 
-        for bad in ( self.SHA[ : 63 ], self.SHA + '0', 'sha256:0123' ):
+        for bad in ( self.SHA[ : 63 ], self.SHA + '0', '![[sha256:0123]]' ):
 
             ( prepared, embeds ) = TWB.PrepareBodyMarkdown( bad )
 
@@ -457,51 +488,38 @@ class TestEmbedParsing( unittest.TestCase ):
 
     def test_kvmeta_embed_unquoted( self ):
 
-        ( prepared, ref ) = self._One( 'src kvmeta:art.source:deviantart end' )
+        ( prepared, ref ) = self._One( '![[kvmeta:art.source:deviantart]]' )
 
         self.assertEqual( ref.kind, 'kvmeta' )
         self.assertEqual( ref.kv_key, 'art.source' )
         self.assertEqual( ref.kv_value, 'deviantart' )
+        self.assertEqual( ref.raw, 'kvmeta:art.source:deviantart' )
 
 
-    def test_kvmeta_value_trailing_punctuation_trimmed( self ):
+    def test_kvmeta_value_keeps_its_exact_text( self ):
 
-        for tail in ( '.', ',', ';', '!', '?', ':' ):
+        # the ']]' delimits the value, so trailing punctuation and
+        # spaces INSIDE the brackets are part of it (quote the value if
+        # it must contain ']]' itself)
 
-            ( prepared, ref ) = self._One( f'kvmeta:k:v{tail} more' )
+        for body in ( '![[kvmeta:k:v.]]', '![[kvmeta:k:v,]]', '![[kvmeta:k:3.14]]', '![[kvmeta:k:a b c]]', '![[kvmeta:k:(v)]]' ):
 
-            self.assertEqual( ref.kv_value, 'v', tail )
+            ( prepared, ref ) = self._One( body )
 
-        # an unbalanced closing paren behind the value is prose too
+            self.assertEqual( ref.kv_key, 'k', body )
 
-        ( prepared, ref ) = self._One( 'kvmeta:k:v). more' )
+        ( prepared, ref ) = self._One( '![[kvmeta:k:v.]]' )
 
-        self.assertEqual( ref.kv_value, 'v' )
+        self.assertEqual( ref.kv_value, 'v.', ref.kv_value )
 
+        ( prepared, ref ) = self._One( '![[kvmeta:k:a b c]]' )
 
-    def test_kvmeta_value_unbalanced_paren_stripped( self ):
-
-        ( prepared, ref ) = self._One( 'kvmeta:k:v) rest' )
-
-        self.assertEqual( ref.kv_value, 'v' )
-
-        # a balanced paren pair is part of the value
-
-        ( prepared, ref ) = self._One( 'kvmeta:k:(v) rest' )
-
-        self.assertEqual( ref.kv_value, '(v)' )
-
-
-    def test_kvmeta_value_inner_dots_kept( self ):
-
-        ( prepared, ref ) = self._One( 'kvmeta:k:3.14 and' )
-
-        self.assertEqual( ref.kv_value, '3.14' )
+        self.assertEqual( ref.kv_value, 'a b c', ref.kv_value )
 
 
     def test_kvmeta_value_quoted( self ):
 
-        ( prepared, ref ) = self._One( 'kvmeta:art.note:"hello world." end' )
+        ( prepared, ref ) = self._One( '![[kvmeta:art.note:"hello world."]]' )
 
         self.assertEqual( ref.kv_value, 'hello world.' )
 
@@ -509,14 +527,21 @@ class TestEmbedParsing( unittest.TestCase ):
 
         self.assertEqual( ref.raw, 'kvmeta:art.note:"hello world."' )
 
-        ( prepared, ref ) = self._One( "kvmeta:k:'a b'" )
+        ( prepared, ref ) = self._One( "![[kvmeta:k:'a b']]" )
 
         self.assertEqual( ref.kv_value, 'a b' )
 
 
+    def test_kvmeta_quoted_value_may_contain_brackets( self ):
+
+        ( prepared, ref ) = self._One( '![[kvmeta:k:"a ]b"]]' )
+
+        self.assertEqual( ref.kv_value, 'a ]b' )
+
+
     def test_kvmeta_value_with_colon( self ):
 
-        ( prepared, ref ) = self._One( 'kvmeta:art.source:https://example.com/x next' )
+        ( prepared, ref ) = self._One( '![[kvmeta:art.source:https://example.com/x]]' )
 
         self.assertEqual( ref.kv_key, 'art.source' )
         self.assertEqual( ref.kv_value, 'https://example.com/x' )
@@ -524,49 +549,39 @@ class TestEmbedParsing( unittest.TestCase ):
 
     def test_kvmeta_key_charset( self ):
 
-        ( prepared, ref ) = self._One( 'kvmeta:a-b_9.sub-key_2:v' )
+        ( prepared, ref ) = self._One( '![[kvmeta:a-b_9.sub-key_2:v]]' )
 
         self.assertEqual( ref.kv_key, 'a-b_9.sub-key_2' )
 
         # bad keys do not parse as embeds at all
 
-        for body in ( 'kvmeta:.bad:v', 'kvmeta:-bad:v', 'kvmeta:bad..key:v', 'kvmeta:BAD:v', 'kvmeta::v' ):
+        for body in ( '![[kvmeta:.bad:v]]', '![[kvmeta:-bad:v]]', '![[kvmeta:bad..key:v]]', '![[kvmeta:BAD:v]]', '![[kvmeta::v]]' ):
 
             ( prepared, embeds ) = TWB.PrepareBodyMarkdown( body )
 
             self.assertEqual( embeds, [], body )
 
 
-    def test_kvmeta_prefix_boundary( self ):
+    def test_kvmeta_without_embed_prefix_is_a_tag_link( self ):
 
-        ( prepared, embeds ) = TWB.PrepareBodyMarkdown( 'notkvmeta:k:v xkvmeta:k:v' )
+        # '[[kvmeta:k:v]]' is a link to the TAG 'kvmeta:k:v' (or literal
+        # if that is not a valid tag) -- never an embed
 
-        self.assertEqual( embeds, [] )
-
-
-    def test_tokens_inside_urls_not_matched( self ):
-
-        body = 'see [the docs](https://x.example/a/kvmeta:k:v) and https://y.example/id:5 too'
-
-        ( prepared, embeds ) = TWB.PrepareBodyMarkdown( body )
+        ( prepared, embeds ) = TWB.PrepareBodyMarkdown( '[[kvmeta:k:v]]' )
 
         self.assertEqual( embeds, [] )
 
-        # a token right after a sentence is still an embed
-
-        ( prepared, embeds ) = TWB.PrepareBodyMarkdown( 'docs: id:5' )
-
-        self.assertEqual( len( embeds ), 1 )
+        self.assertNotIn( 'hxembedimg://', prepared )
 
 
     def test_embed_dedupe_and_indices( self ):
 
-        ( prepared, embeds ) = TWB.PrepareBodyMarkdown( 'a id:1 b id:1 c id:2 d kvmeta:k:v e sha256:0123' )
+        ( prepared, embeds ) = TWB.PrepareBodyMarkdown( 'a ![[id:1]] b ![[id:1]] c ![[id:2]] d ![[kvmeta:k:v]] e ![[sha256:0123]]' )
 
         self.assertEqual( [ ref.raw for ref in embeds ], [ 'id:1', 'id:2', 'kvmeta:k:v' ] )
         self.assertEqual( [ ref.index for ref in embeds ], [ 0, 1, 2 ] )
 
-        # id:1 appears twice but renders the same image both times
+        # ![[id:1]] appears twice but renders the same image both times
 
         self.assertEqual( prepared.count( 'hxembedimg://0' ), 2 )
         self.assertEqual( prepared.count( 'hxembedimg://1' ), 1 )
@@ -574,37 +589,36 @@ class TestEmbedParsing( unittest.TestCase ):
 
     def test_embed_cap( self ):
 
-        body = ' '.join( f'id:{i}' for i in range( TWB.MAX_EMBEDS_PER_PAGE + 5 ) )
+        body = ' '.join( f'![[id:{i}]]' for i in range( TWB.MAX_EMBEDS_PER_PAGE + 5 ) )
 
         ( prepared, embeds ) = TWB.PrepareBodyMarkdown( body )
 
         self.assertEqual( len( embeds ), TWB.MAX_EMBEDS_PER_PAGE )
 
-        # tokens beyond the cap stay literal
+        # tokens beyond the cap stay literal, full token intact
 
-        self.assertIn( f'id:{TWB.MAX_EMBEDS_PER_PAGE + 4}', prepared )
+        self.assertIn( f'![[id:{TWB.MAX_EMBEDS_PER_PAGE + 4}]]', prepared )
 
 
     def test_custom_renderer( self ):
 
-        ( prepared, embeds ) = TWB.PrepareBodyMarkdown( 'a id:5', lambda ref: ref.GetPlaceholderMarkup() )
+        ( prepared, embeds ) = TWB.PrepareBodyMarkdown( 'a ![[id:5]]', lambda ref: ref.GetPlaceholderMarkup() )
 
         self.assertEqual( prepared, 'a `[file: id:5]`' )
 
 
     def test_not_found_chip( self ):
 
-        ( prepared, embeds ) = TWB.PrepareBodyMarkdown( 'a id:5', lambda ref: ref.GetPlaceholderMarkup( 'file not found' ) )
+        ( prepared, embeds ) = TWB.PrepareBodyMarkdown( 'a ![[id:5]]', lambda ref: ref.GetPlaceholderMarkup( 'file not found' ) )
 
         self.assertEqual( prepared, 'a `[file not found: id:5]`' )
-
 
 
 class TestCodeProtection( unittest.TestCase ):
 
     def test_inline_code_untouched( self ):
 
-        body = 'use `id:5` and `kvmeta:k:v` and `[[dog]]` inline'
+        body = 'use `![[id:5]]` and `![[kvmeta:k:v]]` and `[[dog]]` inline'
 
         ( prepared, embeds ) = TWB.PrepareBodyMarkdown( body )
 
@@ -615,11 +629,11 @@ class TestCodeProtection( unittest.TestCase ):
 
     def test_fenced_code_untouched( self ):
 
-        body = 'text\n\n```\nid:5\nkvmeta:k:v\n[[dog]]\n```\n\nmore id:6'
+        body = 'text\n\n```\n![[id:5]]\n![[kvmeta:k:v]]\n[[dog]]\n```\n\nmore ![[id:6]]'
 
         ( prepared, embeds ) = TWB.PrepareBodyMarkdown( body )
 
-        self.assertIn( 'id:5\nkvmeta:k:v\n[[dog]]', prepared )
+        self.assertIn( '![[id:5]]\n![[kvmeta:k:v]]\n[[dog]]', prepared )
 
         self.assertEqual( len( embeds ), 1 )
         self.assertEqual( embeds[ 0 ].raw, 'id:6' )
@@ -627,7 +641,7 @@ class TestCodeProtection( unittest.TestCase ):
 
     def test_tilde_fence_untouched( self ):
 
-        body = '~~~\nid:5\n~~~'
+        body = '~~~\n![[id:5]]\n~~~'
 
         ( prepared, embeds ) = TWB.PrepareBodyMarkdown( body )
 

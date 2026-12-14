@@ -24,7 +24,7 @@ and **TagWiki**: e621-style wiki pages for tags.
 2. **Everything new lives in the `hx/` package** — no new "smeared"
    changes inside upstream code.
 3. **Upstream changes are only small hook patches** in `patches/`
-   (13 hook points across 11 files; each calls into `hx.HXHooks.*` and is
+   (15 hook points across 13 files; each calls into `hx.HXHooks.*` and is
    wrapped so a failure inside the extension can never crash the
    vanilla client).
 4. **Separate database files.** Every ext-service keeps its data in its
@@ -159,28 +159,33 @@ The markdown itself is rendered by Qt's built-in engine
 italic, lists, links, quotes, code blocks, rules, inline `file://`
 images); links open in your browser. No new dependencies.
 
-### Body markup: tag links and embedded thumbnails (0.3.0)
+### Body markup: tag links and embedded thumbnails
 
-The page body itself can reference other tags and files:
+The page body itself can reference other tags and files (0.6.0 syntax):
 
 | you write | you get |
 |---|---|
 | `[[species:dog]]` | a link to that tag's wiki page |
 | `[[character:jane harker\|Jane]]` | …with your own display text |
-| `id:123` | an inline thumbnail of that file (by hash id) |
-| `sha256:<64 hex chars>` | ditto, by sha256 hash |
-| `kvmeta:art.source:deviantart` | ditto, the newest file whose kvmeta `art.source` equals `deviantart` |
+| `![[id:123]]` | an inline thumbnail of that file (by hash id) |
+| `![[sha256:<64 hex chars>]]` | ditto, by sha256 hash |
+| `![[kvmeta:art.source:deviantart]]` | ditto, the newest file whose kvmeta `art.source` equals `deviantart` |
 
 Details:
 
+- the `![[...]]` wrapper means *file embed*; the same inner text in
+  plain `[[...]]` stays a tag link, and an `![[...]]` that is not an
+  embed spec stays fully literal (no half-rendered `!`+link);
 - clicking a tag link opens that tag's wiki page (same tag domain);
   clicking an embedded thumbnail opens the file in a new page;
 - several files matching one `kvmeta:` lookup → the newest import wins
   (ties: lowest hash, deterministic); a ref matching no file renders a
   small `[file not found: …]` chip instead;
-- an unquoted kvmeta value runs to the next whitespace (sentence
-  punctuation behind it is ignored); quote it (`kvmeta:k:"two words"`)
-  for spaces or a literal trailing dot;
+- a kvmeta value is everything up to the closing `]]` (spaces are
+  fine); quote it (`![[kvmeta:k:"two words"]]`) only when it must
+  contain `]]` itself; *(0.5.x pages written with the old bare
+  `id:123`-style tokens must be rewrapped into `![[...]]` — the old
+  forms now render as plain text)*;
 - tokens inside `` `inline code` `` or fenced code blocks stay literal;
 - the same token twice embeds once (one lookup); at most 64 distinct
   embeds per page (the rest stay literal);
@@ -193,28 +198,36 @@ Details:
 
 ## UI (English, client style)
 
-- **tags > parents** — the **tag parents tree editor** replaces the
-  built-in two-column dialog (right-click *manage parent relations* on
-  any tag opens it too; any error inside `hx` falls back to the vanilla
-  dialog). One page per tag service, showing the whole parent graph as
-  a tree where every tag appears exactly once: a single-parent tag
-  hangs under its parent; a multi-parent tag hangs under a **branch
-  node** labelled with its exact parent combination (`parent1 +
-  parent2` — every unique combination is its own branch, shared by all
-  tags with that exact parent set); a branch sits at the **nearest
-  common ancestor** of its parents — directly under it when they are
-  all its direct children, otherwise under one anonymous `~` node that
-  groups everything converging there. Editing: context menus (add
-  child/parent tags, detach from any parent, strip a parent out of a
-  combination, detach a whole branch), drag a tag onto another to
-  connect or re-parent it, a quick-add row (`child -> parent`, paste-
-  friendly, cartesian over multiple staged tags), filter box, expand/
-  collapse, import/export of child-parent line pairs (clipboard / .txt),
-  pending/petitioned marks in the status column, and the same sync-
-  status reporting as before. OK commits through the normal content-
-  update pipeline (identical semantics to the old dialog, tag
-  repositories included); cycles in broken repository data are shown
-  as marked extra roots instead of exploding;
+- **tags > parents** — the **tag parents editor** replaces the
+  built-in dialog (right-click *manage parent relations* on any tag
+  opens it too; any error inside `hx` falls back to the vanilla
+  dialog). One page per tag service, with a **switchable presentation**
+  (radio box, remembered between sessions):
+
+  - **tree view** (0.4.0): the whole parent graph as one tree where
+    every tag appears exactly once — a single-parent tag hangs under
+    its parent; a multi-parent tag hangs under a **branch node**
+    labelled with its exact parent combination (`parent1 + parent2` —
+    every unique combination is its own branch); a branch sits at the
+    **nearest common ancestor** of its parents (directly under it, or
+    under one anonymous `~` node that groups everything converging
+    there). Editing: context menus (add child/parent tags, detach from
+    any parent, strip a parent out of a combination, detach a whole
+    branch), drag a tag onto another to connect or re-parent it, a
+    quick-add row (`child -> parent`, paste-friendly, cartesian over
+    multiple staged tags);
+  - **two-pane view** (0.6.0): the old two-column layout — every
+    `(child, parent)` pair in a status/child/parent/note list; entering
+    tags into the children/parents workspace underneath narrows the
+    list to those tags' whole up/down chains; 'add' cross-products the
+    workspace, 'delete'/double-click detaches or loads a pair,
+    import/export buttons included;
+
+  both views share the filter box, the sync-status reporting, the
+  pending/petitioned marks, the OK/content-update pipeline (identical
+  semantics to the old dialog, tag repositories included) and the
+  cycle handling (broken repository cycles are shown as marked extra
+  roots instead of exploding);
 
 - `manage → key-value metadata (KVMeta)` (file / selection context
   menu): key tree **with a current-value column** and a filter; the
@@ -369,6 +382,24 @@ python tools/kvmeta_cli.py --db-dir db purge-orphans   # cleans entries for hash
   for real in one setup only — report anything odd.
 
 ## Version history
+
+- **0.6.0** — three user-facing changes. **(1) TagWiki embeds use
+  wiki-style brackets now**: `![[id:123]]`, `![[sha256:<hex>]]` and
+  `![[kvmeta:key:value]]` (the value runs to the closing `]]` — spaces
+  fine, quote only to include `]]`); the old bare `id:123`-style
+  tokens render as plain text — rewrap existing pages. **(2) Fixed the
+  `hx.kvmeta:` search predicates**: they parsed and the db-side filter
+  worked, but the gui funnels dropped every label predicate, so
+  clicking/entering one in the autocomplete did nothing. Two new
+  upstream patches keep valid kvmeta labels in
+  `ClientGUISearch.FilterAndConvertLabelPredicates` and
+  `ClientGUIListBoxesData.ListBoxItemPredicate.GetSearchPredicates`
+  (needs the src/portable build — the hx-only hotfix is not enough).
+  **(3) The tag parents editor gained a switchable presentation**: a
+  radio box flips between the 0.4.0 tree view and a new two-pane view
+  (the old two-column layout: a status/child/parent/note pair list
+  over a children/parents workspace whose tags narrow the list to
+  their whole up/down chains); the choice is remembered.
 
 - **0.5.1** — **hotfix**: every nullipotent dialog died on open with
   `NameError: name '_EnsureFrameLocationRegistered' is not defined` —

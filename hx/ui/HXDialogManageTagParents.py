@@ -1,11 +1,19 @@
 # Hydrus Extended — WTFPL
 
-"""The tree editor for tag parent relations (replaces the built-in two-column dialog).
+"""The tag parent relations editor (tree view + two-pane view).
 
 Hydrus tag parents are (child, parent) pairs -- a child can have several
-parents, so the data is a DAG. The old dialog showed a flat list plus a
-two-column children/parents workspace; this one shows the whole graph as
-a tree, laid out by `hx.ui.HXTagParentsTree`:
+parents, so the data is a DAG. The dialog offers TWO presentations of
+the same data, switchable with a radio box that remembers your choice:
+
+* the **tree view** (0.4.0): the whole graph as one tree, laid out by
+  `hx.ui.HXTagParentsTree`;
+* the **two-pane view** (0.6.0): the old two-column layout -- every
+  (child, parent) pair in a status/child/parent/note list, with a
+  children | parents workspace underneath whose tags narrow the list to
+  their whole up/down chains.
+
+Tree view layout:
 
     grandparent1
         parent1
@@ -20,18 +28,19 @@ a tree, laid out by `hx.ui.HXTagParentsTree`:
             [childchild1 + childchild2]
                 extra1
 
-Every tag appears exactly once. Editing works on the tree itself:
+Every tag appears exactly once. Editing works in both views:
 
-- context menu on a tag: add child / add parent tags, detach it from any
-  of its parents, open its wiki page, search its files;
-- context menu on a branch: add a child to the whole combination, strip
-  one parent out of it, or detach all of its children;
-- drag a tag onto another tag to connect or move it;
-- the bottom quick-add row ('child -> parent') keeps the old keyboard
-  flow, including multi-entry autocomplete and paste;
-- import/export child-parent line pairs to/from clipboard and .txt;
+- tree view: context menu on a tag / branch, drag & drop, and the
+  bottom quick-add row ('child -> parent') with multi-entry
+  autocomplete and paste;
+- two-pane view: 'add' cross-products the workspace children x parents,
+  'delete' / the delete key detaches the selected rows, double-click
+  loads a pair into the workspace, and the workspace inputs filter the
+  pair list to the pertinent chains;
+- import/export child-parent line pairs to/from clipboard and .txt in
+  both views;
 - pending / petitioned pairs are marked in the status column (a
-  petitioned pair leaves the tree until you re-add it, which rescinds).
+  petitioned pair leaves the list until you re-add it, which rescinds).
 
 The dialog is a normal manage dialog: OK commits everything through the
 real hydrus content-update pipeline (identical to the old dialog),
@@ -45,6 +54,7 @@ from qtpy import QtGui as QG
 from qtpy import QtWidgets as QW
 
 from hydrus.core import HydrusConstants as HC
+from hydrus.core import HydrusData
 from hydrus.core import HydrusExceptions
 from hydrus.core import HydrusLists
 from hydrus.core import HydrusNumbers
@@ -62,13 +72,19 @@ from hydrus.client.gui import ClientGUIFunctions
 from hydrus.client.gui import ClientGUIMenus
 from hydrus.client.gui import QtPorting as QP
 from hydrus.client.gui.lists import ClientGUIListBook
+from hydrus.client.gui.lists import ClientGUIListBoxes
+from hydrus.client.gui.lists import ClientGUIListConstants as CGLC
+from hydrus.client.gui.lists import ClientGUIListCtrl
 from hydrus.client.gui.metadata import ClientGUITagActions
 from hydrus.client.gui.panels import ClientGUIScrolledPanels
 from hydrus.client.gui.search import ClientGUIACDropdown
 from hydrus.client.gui.widgets import ClientGUICommon
+from hydrus.client.gui.widgets import ClientGUIMenuButton
 from hydrus.client.metadata import ClientContentUpdates
+from hydrus.client.metadata import ClientTags
 
 from hx.ui import HXTagParentsTree
+from hx.ui import HXUISettings
 
 ROLE_KIND = QC.Qt.ItemDataRole.UserRole
 ROLE_TAG = ROLE_KIND + 1
@@ -78,6 +94,12 @@ ROLE_PARENTS = ROLE_KIND + 2
 EXPAND_EVERYTHING_LIMIT = 2000
 
 QUICK_LABEL_SHOWN = 6
+
+# the two presentations of the same relations, switchable in the dialog
+
+VIEW_MODE_TREE = 'tree'
+VIEW_MODE_TWOPANE = 'twopane'
+VIEW_MODE_SETTING = 'tagparents_view_mode_v1'
 
 
 def _EventPos( event ) -> QC.QPoint:
@@ -226,8 +248,8 @@ class _ServicePage( QW.QWidget ):
         # the tree
 
         self._filter = QW.QLineEdit( self )
-        self._filter.setPlaceholderText( 'filter tags - show the matching subtrees' )
-        self._filter.textChanged.connect( self._PopulateTree )
+        self._filter.setPlaceholderText( 'filter tags - narrows the tree / the pair list' )
+        self._filter.textChanged.connect( self._FilterChanged )
 
         self._tree = _ParentsTreeWidget( self )
         self._tree.setContextMenuPolicy( QC.Qt.ContextMenuPolicy.CustomContextMenu )
@@ -259,6 +281,81 @@ class _ServicePage( QW.QWidget ):
 
         self._add_button = ClientGUICommon.BetterButton( self, 'add relations', self._AddQuickPairs )
 
+        # --- the two-pane view (the old two-column layout) ---
+
+        # the workspace first (the pair list's 'add' button probes it)
+
+        self._ws_children = ClientGUIListBoxes.ListBoxTagsStringsAddRemove( self, service_key, tag_display_type = ClientTags.TAG_DISPLAY_DISPLAY_ACTUAL, height_num_chars = 4 )
+        self._ws_parents = ClientGUIListBoxes.ListBoxTagsStringsAddRemove( self, service_key, tag_display_type = ClientTags.TAG_DISPLAY_DISPLAY_ACTUAL, height_num_chars = 4 )
+
+        preview_height = ClientGUIFunctions.ConvertTextToPixelHeight( self._ws_children, 6 )
+
+        self._ws_children.setMinimumHeight( preview_height )
+        self._ws_parents.setMinimumHeight( preview_height )
+
+        self._ws_children_input = ClientGUIACDropdown.AutoCompleteDropdownTagsWrite( self, self._EnterWorkspaceChildren, default_location_context, service_key, show_paste_button = True )
+        self._ws_parents_input = ClientGUIACDropdown.AutoCompleteDropdownTagsWrite( self, self._EnterWorkspaceParents, default_location_context, service_key, show_paste_button = True )
+
+        self._ws_children_input.tagsPasted.connect( self._EnterWorkspaceChildrenOnlyAdd )
+        self._ws_parents_input.tagsPasted.connect( self._EnterWorkspaceParentsOnlyAdd )
+
+        self._ws_children.listBoxChanged.connect( self._PopulateTwoPane )
+        self._ws_parents.listBoxChanged.connect( self._PopulateTwoPane )
+
+        self._ws_wipe_button = ClientGUICommon.BetterButton( self, 'wipe workspace', self._WipeWorkspace )
+
+        # the pair list itself
+
+        self._pairs_listctrl_panel = ClientGUIListCtrl.BetterListCtrlPanel( self )
+
+        pairs_model: ClientGUIListCtrl.HydrusListItemModel[ tuple[ str, str ] ] = ClientGUIListCtrl.HydrusListItemModel( self, CGLC.COLUMN_LIST_TAG_PARENTS.ID, self._ConvertPairToDisplayTuple, self._ConvertPairToSortTuple )
+
+        self._pairs_list = ClientGUIListCtrl.BetterListCtrlTreeView(
+            self._pairs_listctrl_panel,
+            8,
+            pairs_model,
+            delete_key_callback = self._DeleteSelectedPairs,
+            activation_callback = self._EditSelectedPair
+        )
+
+        self._pairs_listctrl_panel.SetListCtrl( self._pairs_list )
+
+        self._pairs_listctrl_panel.AddButton( 'add', self._AddWorkspacePairs, enabled_check_func = self._CanAddFromWorkspace )
+        self._pairs_listctrl_panel.AddButton( 'delete', self._DeleteSelectedPairs, enabled_only_on_selection = True )
+
+        import_menu_items = []
+
+        import_menu_items.append( ClientGUIMenuButton.MenuTemplateItemCall( 'from clipboard', 'Load parent pairs from text in your clipboard.', HydrusData.Call( self._ImportFromClipboard ) ) )
+        import_menu_items.append( ClientGUIMenuButton.MenuTemplateItemCall( 'from .txt file', 'Load parent pairs from a .txt file.', HydrusData.Call( self._ImportFromTXT ) ) )
+
+        self._pairs_listctrl_panel.AddMenuButton( 'import', import_menu_items )
+
+        export_menu_items = []
+
+        export_menu_items.append( ClientGUIMenuButton.MenuTemplateItemCall( 'to clipboard', 'Save the current relations to your clipboard.', HydrusData.Call( self._ExportToClipboard ) ) )
+        export_menu_items.append( ClientGUIMenuButton.MenuTemplateItemCall( 'to .txt file', 'Save the current relations to a .txt file.', HydrusData.Call( self._ExportToTXT ) ) )
+
+        self._pairs_listctrl_panel.AddMenuButton( 'export', export_menu_items )
+
+        self._pairs_list.Sort()
+
+        self._twopane_count_st = ClientGUICommon.BetterStaticText( self, '' )
+        self._twopane_count_st.setWordWrap( False )
+
+        # --- the view switch ---
+
+        self._view_mode_radio = ClientGUICommon.BetterRadioBox(
+            self,
+            [
+                ( 'tree view', VIEW_MODE_TREE, 'The whole parent-child graph as one tree (branch nodes for shared parents).' ),
+                ( 'two-pane view', VIEW_MODE_TWOPANE, 'The old two-column layout: every child -> parent pair in a list, with a children/parents workspace underneath.' ),
+            ]
+        )
+
+        self._view_mode_radio.radioBoxChanged.connect( self._ViewModeChanged )
+
+        self._current_view_mode = VIEW_MODE_TREE
+
         # layout
 
         tree_button_row = QP.HBoxLayout()
@@ -267,6 +364,56 @@ class _ServicePage( QW.QWidget ):
         QP.AddToLayout( tree_button_row, self._collapse_button, CC.FLAGS_CENTER_PERPENDICULAR )
         QP.AddToLayout( tree_button_row, self._import_button, CC.FLAGS_CENTER_PERPENDICULAR )
         QP.AddToLayout( tree_button_row, self._export_button, CC.FLAGS_CENTER_PERPENDICULAR )
+
+        tree_page = QW.QWidget( self )
+
+        tree_vbox = QP.VBoxLayout()
+
+        QP.AddToLayout( tree_vbox, self._tree, CC.FLAGS_EXPAND_BOTH_WAYS )
+        QP.AddToLayout( tree_vbox, tree_button_row, CC.FLAGS_ON_RIGHT )
+
+        tree_page.setLayout( tree_vbox )
+
+        children_vbox = QP.VBoxLayout()
+
+        QP.AddToLayout( children_vbox, ClientGUICommon.BetterStaticText( self, 'set children' ), CC.FLAGS_CENTER )
+        QP.AddToLayout( children_vbox, self._ws_children, CC.FLAGS_EXPAND_BOTH_WAYS )
+
+        parents_vbox = QP.VBoxLayout()
+
+        QP.AddToLayout( parents_vbox, ClientGUICommon.BetterStaticText( self, 'set parents' ), CC.FLAGS_CENTER )
+        QP.AddToLayout( parents_vbox, self._ws_parents, CC.FLAGS_EXPAND_BOTH_WAYS )
+
+        workspace_box = QP.HBoxLayout()
+
+        QP.AddToLayout( workspace_box, children_vbox, CC.FLAGS_EXPAND_SIZER_BOTH_WAYS )
+        QP.AddToLayout( workspace_box, parents_vbox, CC.FLAGS_EXPAND_SIZER_BOTH_WAYS )
+
+        ws_inputs = QP.HBoxLayout()
+
+        QP.AddToLayout( ws_inputs, self._ws_children_input, CC.FLAGS_EXPAND_BOTH_WAYS )
+        QP.AddToLayout( ws_inputs, self._ws_parents_input, CC.FLAGS_EXPAND_BOTH_WAYS )
+
+        ws_button_row = QP.HBoxLayout()
+
+        QP.AddToLayout( ws_button_row, self._ws_wipe_button, CC.FLAGS_CENTER_PERPENDICULAR )
+        QP.AddToLayout( ws_button_row, self._twopane_count_st, CC.FLAGS_EXPAND_BOTH_WAYS )
+
+        twopane_page = QW.QWidget( self )
+
+        twopane_vbox = QP.VBoxLayout()
+
+        QP.AddToLayout( twopane_vbox, self._pairs_listctrl_panel, CC.FLAGS_EXPAND_BOTH_WAYS )
+        QP.AddToLayout( twopane_vbox, workspace_box, CC.FLAGS_EXPAND_SIZER_PERPENDICULAR )
+        QP.AddToLayout( twopane_vbox, ws_inputs, CC.FLAGS_EXPAND_SIZER_BOTH_WAYS )
+        QP.AddToLayout( twopane_vbox, ws_button_row, CC.FLAGS_EXPAND_PERPENDICULAR )
+
+        twopane_page.setLayout( twopane_vbox )
+
+        self._view_stack = QW.QStackedWidget( self )
+
+        self._view_stack.addWidget( tree_page )
+        self._view_stack.addWidget( twopane_page )
 
         quick_box = ClientGUICommon.StaticBox( self, 'add a relation (child -> parent)' )
 
@@ -287,13 +434,15 @@ class _ServicePage( QW.QWidget ):
         quick_box.Add( quick_grid, CC.FLAGS_EXPAND_SIZER_PERPENDICULAR )
         quick_box.Add( quick_inputs, CC.FLAGS_EXPAND_SIZER_BOTH_WAYS )
 
+        self._quick_box = quick_box
+
         vbox = QP.VBoxLayout()
 
         QP.AddToLayout( vbox, self._sync_status_st, CC.FLAGS_EXPAND_PERPENDICULAR )
         QP.AddToLayout( vbox, self._count_st, CC.FLAGS_EXPAND_PERPENDICULAR )
+        QP.AddToLayout( vbox, self._view_mode_radio, CC.FLAGS_EXPAND_PERPENDICULAR )
         QP.AddToLayout( vbox, self._filter, CC.FLAGS_EXPAND_PERPENDICULAR )
-        QP.AddToLayout( vbox, self._tree, CC.FLAGS_EXPAND_BOTH_WAYS )
-        QP.AddToLayout( vbox, tree_button_row, CC.FLAGS_ON_RIGHT )
+        QP.AddToLayout( vbox, self._view_stack, CC.FLAGS_EXPAND_BOTH_WAYS )
         QP.AddToLayout( vbox, quick_box, CC.FLAGS_EXPAND_SIZER_PERPENDICULAR )
 
         self.setLayout( vbox )
@@ -307,6 +456,11 @@ class _ServicePage( QW.QWidget ):
         self._UpdateQuickLabels()
 
         self._StartInitialisation()
+
+        # apply the remembered presentation (tree or two-pane)
+
+        self._ApplyViewMode( self._GetSavedViewMode() )
+
 
         if self._initial_tags:
 
@@ -352,6 +506,8 @@ class _ServicePage( QW.QWidget ):
             self._tree_data = HXTagParentsTree.BuildTagParentsTree( self._all_pairs )
 
             self._PopulateTree()
+
+            self._PopulateTwoPane()
 
             self._UpdateCountText()
 
@@ -739,6 +895,28 @@ class _ServicePage( QW.QWidget ):
 
         first_tag = self._initial_tags[ 0 ]
 
+        if self._current_view_mode == VIEW_MODE_TWOPANE:
+
+            # same idea as the tree staging, two-pane style: narrow the
+            # pair list to the tag's chains and stage it as a workspace
+            # child so the user only enters its parents
+
+            if first_tag in self._tree_data.tag_to_node:
+
+                self._filter.setText( first_tag )
+
+                self._ws_children.SetTags( [ first_tag ] )
+
+            else:
+
+                self._ws_children.SetTags( [ first_tag ] )
+
+                self._count_st.setText( f"No relations for '{first_tag}' yet -- it is staged as a child in the workspace; enter its parents.\n\n" + self._count_st.text() )
+
+            self._PopulateTwoPane()
+
+            return
+
         if first_tag in self._tree_data.tag_to_node:
 
             # narrow the view to this tag's subtree and select it
@@ -781,6 +959,280 @@ class _ServicePage( QW.QWidget ):
             iterator += 1
 
         return False
+
+
+    # --- view switching ---
+
+    def _FilterChanged( self ):
+
+        """The shared filter line narrows whichever view is active."""
+
+        if self._current_view_mode == VIEW_MODE_TWOPANE:
+
+            self._PopulateTwoPane()
+
+        else:
+
+            self._PopulateTree()
+
+
+    def _ViewModeChanged( self ):
+
+        mode = self._view_mode_radio.GetValue()
+
+        if mode != self._current_view_mode:
+
+            self._ApplyViewMode( mode )
+
+
+    def _ApplyViewMode( self, mode ) -> None:
+
+        """Show one of the two presentations; remember the choice."""
+
+        self._current_view_mode = mode
+
+        self._view_mode_radio.SetValue( mode )
+
+        if mode == VIEW_MODE_TWOPANE:
+
+            self._view_stack.setCurrentIndex( 1 )
+
+            self._quick_box.hide()
+
+            self._PopulateTwoPane()
+
+        else:
+
+            self._view_stack.setCurrentIndex( 0 )
+
+            self._quick_box.show()
+
+            self._PopulateTree()
+
+        try:
+
+            HXUISettings.SetUISetting( VIEW_MODE_SETTING, mode )
+
+        except Exception:
+
+            pass # a settings write must never break the dialog
+
+
+    def _GetSavedViewMode( self ) -> str:
+
+        try:
+
+            saved = HXUISettings.GetUISetting( VIEW_MODE_SETTING, VIEW_MODE_TREE )
+
+            if saved in ( VIEW_MODE_TREE, VIEW_MODE_TWOPANE ):
+
+                return saved
+
+        except Exception:
+
+            pass
+
+        return VIEW_MODE_TREE
+
+
+    # --- the two-pane view ---
+
+    def _GetPairStatus( self, pair ) -> tuple:
+
+        return self._pair_statuses.get( pair, ( False, False, '' ) )
+
+
+    def _ConvertPairToDisplayTuple( self, pair: tuple[ str, str ] ) -> tuple:
+
+        ( child, parent ) = pair
+
+        ( in_pending, in_petitioned, reason ) = self._GetPairStatus( pair )
+
+        if in_pending:
+
+            status = HC.CONTENT_STATUS_PENDING
+
+        elif in_petitioned:
+
+            status = HC.CONTENT_STATUS_PETITIONED
+
+        else:
+
+            status = HC.CONTENT_STATUS_CURRENT
+
+            reason = ''
+
+        pretty_status = HydrusData.status_to_prefix.get( status, '(?) ' )
+
+        return ( pretty_status, child, parent, reason )
+
+
+    def _ConvertPairToSortTuple( self, pair: tuple[ str, str ] ) -> tuple:
+
+        ( child, parent ) = pair
+
+        ( in_pending, in_petitioned, reason ) = self._GetPairStatus( pair )
+
+        status = 1 if in_pending else ( 2 if in_petitioned else 0 )
+
+        return ( status, HXTagParentsTree.TagSortKey( child ), HXTagParentsTree.TagSortKey( parent ), reason )
+
+
+    def _GetTwoPanePairs( self ) -> list:
+
+        """The pairs the two-pane list shows: all of them, narrowed by the
+        workspace tags (their whole up/down chains) and the filter text."""
+
+        if self._tree_data is None:
+
+            return []
+
+        pairs = list( self._all_pairs )
+
+        seed_tags = set( self._ws_children.GetTags() )
+
+        seed_tags.update( self._ws_parents.GetTags() )
+
+        if seed_tags:
+
+            pertinent = HXTagParentsTree.ComputePertinentPairs( self._all_pairs, seed_tags )
+
+            pairs = [ pair for pair in pairs if pair in pertinent ]
+
+        filter_text = self._filter.text().strip().lower()
+
+        if filter_text:
+
+            pairs = [ pair for pair in pairs if filter_text in pair[ 0 ].lower() or filter_text in pair[ 1 ].lower() ]
+
+        return pairs
+
+
+    def _PopulateTwoPane( self ) -> None:
+
+        if self._tree_data is None:
+
+            return
+
+        pairs = self._GetTwoPanePairs()
+
+        self._pairs_list.SetData( pairs )
+
+        num_all = len( self._all_pairs )
+
+        if len( pairs ) == num_all:
+
+            text = f'showing all {HydrusNumbers.ToHumanInt( num_all )} pairs'
+
+        else:
+
+            text = f'showing {HydrusNumbers.ToHumanInt( len( pairs ) )} of {HydrusNumbers.ToHumanInt( num_all )} pairs'
+
+        seed_tags = set( self._ws_children.GetTags() ) | set( self._ws_parents.GetTags() )
+
+        if seed_tags:
+
+            text += ' -- chains of: ' + ', '.join( sorted( seed_tags, key = HXTagParentsTree.TagSortKey )[ : 6 ] )
+
+        self._twopane_count_st.setText( text )
+
+
+    def _EnterWorkspaceChildren( self, tags ) -> None:
+
+        tags = { tag for tag in tags if tag }
+
+        if tags:
+
+            self._ws_parents.RemoveTags( tags )
+
+            self._ws_children.EnterTags( tags )
+
+
+    def _EnterWorkspaceChildrenOnlyAdd( self, tags ) -> None:
+
+        current = self._ws_children.GetTags()
+
+        self._EnterWorkspaceChildren( [ tag for tag in tags if tag not in current ] )
+
+
+    def _EnterWorkspaceParents( self, tags ) -> None:
+
+        tags = { tag for tag in tags if tag }
+
+        if tags:
+
+            self._ws_children.RemoveTags( tags )
+
+            self._ws_parents.EnterTags( tags )
+
+
+    def _EnterWorkspaceParentsOnlyAdd( self, tags ) -> None:
+
+        current = self._ws_parents.GetTags()
+
+        self._EnterWorkspaceParents( [ tag for tag in tags if tag not in current ] )
+
+
+    def _CanAddFromWorkspace( self ) -> bool:
+
+        return len( self._ws_children.GetTags() ) > 0 and len( self._ws_parents.GetTags() ) > 0
+
+
+    def _AddWorkspacePairs( self ) -> None:
+
+        """The two-pane 'add' button: cross product of the workspace
+        children x parents, exactly like the old dialog."""
+
+        children = self._ws_children.GetTags()
+
+        parents = self._ws_parents.GetTags()
+
+        if children and parents:
+
+            pairs = list( itertools.product( children, parents ) )
+
+            self._parent_action_context.EnterPairs( self, pairs, only_add = True )
+
+            self._WipeWorkspace()
+
+
+    def _WipeWorkspace( self ) -> None:
+
+        self._ws_children.SetTags( [] )
+
+        self._ws_parents.SetTags( [] )
+
+        self._PopulateTwoPane()
+
+
+    def _DeleteSelectedPairs( self ) -> None:
+
+        """'delete' button / delete key on selected pair rows: detach
+        those (child, parent) relations."""
+
+        pairs = self._pairs_list.GetData( only_selected = True )
+
+        if pairs:
+
+            self._parent_action_context.EnterPairs( self, pairs )
+
+
+    def _EditSelectedPair( self ) -> None:
+
+        """Double-click / enter on a pair row: load it into the workspace
+        (the list then narrows to its chains, ready for editing)."""
+
+        pairs = self._pairs_list.GetData( only_selected = True )
+
+        if pairs:
+
+            ( child, parent ) = sorted( pairs )[ 0 ]
+
+            self._ws_children.SetTags( [ child ] )
+
+            self._ws_parents.SetTags( [ parent ] )
+
+            self._PopulateTwoPane()
 
 
     # --- quick add row ---
@@ -1254,10 +1706,29 @@ class _ServicePage( QW.QWidget ):
 
     def HasUncommittedPair( self ):
 
-        return len( self._quick_children ) > 0 or len( self._quick_parents ) > 0
+        if len( self._quick_children ) > 0 or len( self._quick_parents ) > 0:
+
+            return True
+
+        # the two-pane workspace counts as uncommitted when both sides
+        # are staged (the same rule the old dialog used)
+
+        return len( self._ws_children.GetTags() ) > 0 and len( self._ws_parents.GetTags() ) > 0
 
 
     def SetTagBoxFocus( self ):
+
+        if self._current_view_mode == VIEW_MODE_TWOPANE:
+
+            if len( self._ws_children.GetTags() ) == 0:
+
+                self._ws_children_input.setFocus( QC.Qt.FocusReason.OtherFocusReason )
+
+            else:
+
+                self._ws_parents_input.setFocus( QC.Qt.FocusReason.OtherFocusReason )
+
+            return
 
         if len( self._quick_children ) == 0:
 

@@ -1,47 +1,55 @@
-Hydrus Extended {version} — hx/ package update
+Hydrus Extended {version} — update notes
 =======================================================================
 
-What is new in {version} — one bug fix:
+What is new in {version} — three changes:
 
-Every hx dialog that opens "by itself" (no OK/Cancel) died on open with
+1. TagWiki file embeds use wiki-style brackets now:
 
-    NameError: name '_EnsureFrameLocationRegistered' is not defined
+       ![[id:123]]                    thumbnail of file id 123
+       ![[sha256:<64 hex chars>]]     ditto, by sha256 hash
+       ![[kvmeta:art.source:xyz]]     ditto, newest file whose kvmeta
+                                      'art.source' equals 'xyz'
 
-This hit 0.5.0 only, and it hit everything that goes through that
-launcher: `extended -> extended services`, `extended -> kvmeta browser`,
-`extended -> tagwiki browser`, the tag right-click `tag wiki` entry,
-`manage -> key-value metadata (KVMeta)`, `extended -> about hydrus
-extended` and `extended -> disclaimer`. (The `kvmeta icon rules` dialog
-and the tag parents tree editor open through a different path and were
-not affected.)
+   The value runs to the closing ']]' (spaces are fine); quote it
+   ("double quotes") only if it must contain ']]' itself. The '!'
+   distinguishes file embeds from tag links: [[tag]] is still a link,
+   and an ![[...]] that is not an embed spec stays fully literal.
 
-Cause: while moving the dialog-geometry persistence into the new
-HXUISettings module in 0.5.0, the frame-location seeding call inside the
-shared dialog launcher lost its `HXUISettings.` module prefix, so the
-name could not resolve at runtime. In {version} the call is fixed, and a
-new static build test parses every hx/ui module and fails the build on
-any call to an undefined name, so a dropped prefix like this cannot ship
-again.
+   MIGRATION: pages written against 0.3.0-0.5.1 used bare tokens
+   (id:123 / sha256:... / kvmeta:k:v). Those now render as PLAIN TEXT.
+   Re-wrap them: id:123 becomes ![[id:123]], and so on.
 
-No data, schema or search behavior changes; the KVMeta service version
-(0.1.0) and the TagWiki service version (0.3.0) are unchanged.
+2. The 'hx.kvmeta:' search predicates are FIXED. They parsed fine and
+   the database side always worked, but two gui funnels silently
+   dropped every label predicate — so clicking a suggested
+   'hx.kvmeta:key' row in the autocomplete dropdown, or opening one
+   in a new page, did NOTHING. Now they enter the search like any
+   other predicate.
+
+3. The tag parents dialog (tags -> parents) gained a view switch: a
+   radio box flips between the TREE view (the 0.4.0 editor) and the
+   new TWO-PANE view — the old two-column layout with every
+   (child -> parent) pair in a list and a children/parents workspace
+   underneath that narrows the list to the entered tags' whole
+   chains. The choice is remembered between sessions.
 
 Installing (over an existing app folder)
 ----------------------------------------
-1. Close the hydrus client if it is running.
-2. Copy the `hx` folder from this archive over the app folder WITH
-   REPLACEMENT (for example, in Git Bash:
+IMPORTANT: change 2 lives in PATCHED UPSTREAM FILES
+(ClientGUISearch.py, ClientGUIListBoxesData.py), so the hx-only
+hotfix zip alone is NOT enough this time. Either
 
-     cp -r hx /c/unirepo/portable/hydrusextended-0.1.0/
+  a) extract the full source zip (HydrusExtended-{version}-src.zip)
+     over your install folder WITH REPLACEMENT (replaces hydrus/ and
+     hx/; keeps db/ untouched), or
+  b) start from a fresh portable zip and move your db folder into it.
 
-   or drag the `hx` folder from the archive window into the app folder
-   and confirm the replacement).
-3. Start the client as usual (run_portable.bat / run_portable.sh).
+The venv, the dependencies and the main database are not touched.
+Your *.ext-service.db files are untouched (no schema change; the
+KVMeta service stays 0.1.0, TagWiki stays 0.3.0).
 
-Nothing needs reinstalling: the venv, the dependencies and the database
-(the db folder) are not touched. Upstream hydrus files are not part of
-this hotfix, so it applies cleanly over any 0.5.0 portable/src install
-(and over 0.1.0-0.4.0 too, bringing every hx-side fix along).
+If you extract the hotfix zip alone you still get changes 1 and 3
+(they are hx-only) but NOT the search fix.
 
 You can check that the update applied by the window title:
 "Hydrus Extended {version}".

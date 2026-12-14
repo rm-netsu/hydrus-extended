@@ -21,15 +21,17 @@ Link schemes used inside the view document (routed by the dialog):
 Body markup the dialog understands (parsed by PrepareBodyMarkdown):
 
     [[tag]] / [[tag|display text]]    a link to that tag's wiki page
-    id:123                            an inline thumbnail of that file
-    sha256:<64 hex chars>             ditto, by sha256 hash
-    kvmeta:<key>:<value>              ditto, the newest file whose kvmeta
-                                      <key> equals <value> (value runs to
-                                      the next whitespace -- put it in
-                                      "double quotes" if it contains
-                                      spaces or trailing punctuation)
+    ![[id:123]]                       an inline thumbnail of that file
+    ![[sha256:<64 hex chars>]]        ditto, by sha256 hash
+    ![[kvmeta:<key>:<value>]]         ditto, the newest file whose kvmeta
+                                      <key> equals <value> (the value is
+                                      everything up to the closing ']]' --
+                                      quote it with "double quotes" if it
+                                      contains ']]' itself)
 
-Tokens inside inline code (`...`) or fenced code blocks are left alone.
+The '!'-prefixed brackets are file embeds; the same inner text without
+the '!' stays a tag link. Tokens inside inline code (`...`) or fenced
+code blocks are left alone.
 
 e621 wording:
 
@@ -309,7 +311,8 @@ def BuildHeaderHTML( tag, domain_name, page ) -> str:
 # --- page body preparation: wiki links + embedded thumbnails ---
 
 class BodyEmbedRef:
-    """One `id:` / `sha256:` / `kvmeta:` file-embed token in a page body.
+    """One `![[id:]]` / `![[sha256:]]` / `![[kvmeta:]]` file-embed token
+    in a page body.
 
     The dialog resolves the ref to a file hash asynchronously (the main
     db for id/sha256, the kvmeta ext-service for kvmeta lookups), then
@@ -374,18 +377,25 @@ class BodyEmbedRef:
 
 _KV_KEY_PATTERN = r'[a-z0-9][a-z0-9_-]{0,127}(?:\.[a-z0-9][a-z0-9_-]{0,127})*'
 
-# one pass over unprotected text. The wiki-link alternative is listed
-# first so '[[kvmeta:k:v]]' reads as a link to the TAG 'kvmeta:k:v'
-# (leftmost match wins); the lookbehinds stop 'uuid:123' / 'xsha256:...'
-# / 'notkvmeta:...' / urls like 'https://x/kvmeta:k:v' from
-# half-matching; the unquoted kvmeta value runs
-# to the next whitespace and may not contain quotes or brackets.
+# one pass over unprotected text. The three embed alternatives match
+# '![[id:..]]' / '![[sha256:..]]' / '![[kvmeta:..]]'; an '![[...]]' whose
+# inner text is none of those stays fully literal (embed_literal), so a
+# typo like '![[species:dog]]' never half-renders as '!'+tag-link. The
+# wikilink alternative matches the same inners WITHOUT the '!' --
+# '[[kvmeta:k:v]]' is a link to the TAG 'kvmeta:k:v'. The kvmeta value
+# runs to the closing ']]'; a quoted value may contain ']]', an
+# unquoted one may not (it also stops at whitespace and quotes).
+
+_EMBED_INNER_PATTERN = (
+    r'(?P<embed_id>id:(?P<id_digits>[0-9]{1,18}))'
+    r'|(?P<embed_sha256>sha256:(?P<sha_hex>[0-9a-fA-F]{64}))'
+    rf'|(?P<embed_kvmeta>kvmeta:(?P<kv_key>{_KV_KEY_PATTERN}):(?P<kv_value>"[^"\n]*"|\'[^\'\n]*\'|[^\s\'"\[\]`]+|[^\n\'"\[\]`]+))'
+)
 
 _BODY_TOKEN_RE = re.compile(
-    r'\[\[(?P<wikilink_inner>[^\[\]\n]+)\]\]'
-    f'|(?P<embed_id>(?<![\\w:/])id:(?P<id_digits>[0-9]{{1,18}})(?![0-9]))'
-    f'|(?P<embed_sha256>(?<![\\w:/])sha256:(?P<sha_hex>[0-9a-fA-F]{{64}})(?![0-9a-fA-F]))'
-    f'|(?P<embed_kvmeta>(?<![\\w:/])kvmeta:(?P<kv_key>{_KV_KEY_PATTERN}):(?P<kv_value>"[^"\n]*"|\'[^\'\n]*\'|[^\\s\'"\\[\\]`]+))'
+    rf'!\[\[(?:{_EMBED_INNER_PATTERN})\]\]'
+    r'|!\[\[(?P<embed_literal>[^\[\]\n]+)\]\]'
+    r'|\[\[(?P<wikilink_inner>[^\[\]\n]+)\]\]'
 )
 
 # fenced code blocks and inline code spans are never tokenised
@@ -397,34 +407,9 @@ _CODE_REGION_RE = re.compile(
     re.DOTALL
 )
 
-# trailing sentence punctuation stripped from an UNQUOTED kvmeta value
-# (GFM-autolink-style), so 'the original: kvmeta:art.src:x.' looks up
-# 'x'; quote the value if the punctuation is really part of it
-
-_VALUE_TRAILING_PUNCT = '.,;:!?'
-_VALUE_CLOSERS = ( ')', ']', '}' )
-_VALUE_OPENERS = { ')': '(', ']': '[', '}': '{' }
-
-
 def _EscapeMarkdownLinkText( text: str ) -> str:
 
     return text.replace( '\\', '\\\\' ).replace( '[', '\\[' ).replace( ']', '\\]' )
-
-
-def _TrimUnquotedValueTail( value: str ) -> str:
-    """Strip sentence punctuation that follows an unquoted kvmeta value."""
-
-    trimmed = value.rstrip( _VALUE_TRAILING_PUNCT )
-
-    # unbalanced closing brackets are prose, not value: '...(see x)' etc.
-
-    for closer in _VALUE_CLOSERS:
-
-        while trimmed.endswith( closer ) and trimmed.count( _VALUE_OPENERS[ closer ] ) < trimmed.count( closer ):
-
-            trimmed = trimmed[ : -1 ]
-
-    return trimmed or value
 
 
 def _SplitCodeProtectedSegments( text: str ) -> list:
@@ -497,13 +482,13 @@ def PrepareBodyMarkdown( body, embed_renderer = None ) -> tuple[ str, list ]:
       * '[[tag]]' / '[[tag|display]]' become ordinary markdown links to
         that tag's wiki page (tagwiki: scheme, routed by the dialog);
         invalid inner text stays literal;
-      * 'id:123' / 'sha256:<hex>' / 'kvmeta:key:value' tokens become
-        whatever `embed_renderer( BodyEmbedRef )` returns -- the default
-        renders the pre-sized inline thumbnail markup; pass a chip
-        renderer (BodyEmbedRef.GetPlaceholderMarkup) for the preview
-        tab. The refs are returned in first-appearance order, deduped
-        by their raw text, capped at MAX_EMBEDS_PER_PAGE (tokens beyond
-        the cap stay literal);
+      * '![[id:123]]' / '![[sha256:<hex>]]' / '![[kvmeta:key:value]]'
+        tokens become whatever `embed_renderer( BodyEmbedRef )` returns
+        -- the default renders the pre-sized inline thumbnail markup;
+        pass a chip renderer (BodyEmbedRef.GetPlaceholderMarkup) for the
+        preview tab. The refs are returned in first-appearance order,
+        deduped by their spec text, capped at MAX_EMBEDS_PER_PAGE
+        (tokens beyond the cap stay literal);
       * inline code spans and fenced code blocks are copied verbatim.
 
     With no tokens present the prepared markdown is byte-identical to
@@ -517,19 +502,19 @@ def PrepareBodyMarkdown( body, embed_renderer = None ) -> tuple[ str, list ]:
     embeds_by_raw: dict = {}
     embeds: list = []
 
-    def render_embed_token( raw, kind, **kwargs ):
+    def render_embed_token( full_token, spec_text, kind, **kwargs ):
 
-        ref = embeds_by_raw.get( raw )
+        ref = embeds_by_raw.get( spec_text )
 
         if ref is None:
 
             if len( embeds ) >= MAX_EMBEDS_PER_PAGE:
 
-                return raw
+                return full_token
 
-            ref = BodyEmbedRef( index = len( embeds ), kind = kind, raw = raw, **kwargs )
+            ref = BodyEmbedRef( index = len( embeds ), kind = kind, raw = spec_text, **kwargs )
 
-            embeds_by_raw[ raw ] = ref
+            embeds_by_raw[ spec_text ] = ref
 
             embeds.append( ref )
 
@@ -553,28 +538,24 @@ def PrepareBodyMarkdown( body, embed_renderer = None ) -> tuple[ str, list ]:
 
         if match.group( 'embed_id' ) is not None:
 
-            return render_embed_token( match.group( 'embed_id' ), BodyEmbedRef.KIND_ID, file_id = int( match.group( 'id_digits' ) ) )
+            return render_embed_token( match.group( 0 ), match.group( 'embed_id' ), BodyEmbedRef.KIND_ID, file_id = int( match.group( 'id_digits' ) ) )
 
         if match.group( 'embed_sha256' ) is not None:
 
-            return render_embed_token( match.group( 'embed_sha256' ), BodyEmbedRef.KIND_SHA256, hash_hex = match.group( 'sha_hex' ).lower() )
+            return render_embed_token( match.group( 0 ), match.group( 'embed_sha256' ), BodyEmbedRef.KIND_SHA256, hash_hex = match.group( 'sha_hex' ).lower() )
 
         if match.group( 'embed_kvmeta' ) is not None:
 
-            raw = match.group( 'embed_kvmeta' )
-
-            value_text = match.group( 'kv_value' )
-
-            if value_text[ 0 ] not in ( '"', "'" ):
-
-                value_text = _TrimUnquotedValueTail( value_text )
-
             return render_embed_token(
-                raw,
+                match.group( 0 ),
+                match.group( 'embed_kvmeta' ),
                 BodyEmbedRef.KIND_KVMETA,
                 kv_key = match.group( 'kv_key' ),
-                kv_value = _UnquoteValue( value_text )
+                kv_value = _UnquoteValue( match.group( 'kv_value' ) )
             )
+
+        # an '![[...]]' that is not an embed spec stays literal (the '!'
+        # must not detach into a stray tag link)
 
         return match.group( 0 )
 

@@ -475,6 +475,78 @@ class TestStress( unittest.TestCase ):
         self.assertEqual( sorted( seen ), sorted( tags ) )
 
 
+class TestComputePertinentPairs( unittest.TestCase ):
+    """The two-pane view's chain-closure filter (0.6.0)."""
+
+    def test_empty_seeds_give_empty_set( self ):
+
+        self.assertEqual( T.ComputePertinentPairs( USER_EXAMPLE_PAIRS, set() ), set() )
+
+        self.assertEqual( T.ComputePertinentPairs( USER_EXAMPLE_PAIRS, [ '', None ] ), set() )
+
+
+    def test_whole_component_reached( self ):
+
+        # the example graph is one connected component: any seed sees
+        # every pair (childchild2 bridges the two halves through child1)
+
+        result = T.ComputePertinentPairs( USER_EXAMPLE_PAIRS, [ 'child2' ] )
+
+        self.assertEqual( result, set( USER_EXAMPLE_PAIRS ) )
+
+
+    def test_isolated_pair_narrowing( self ):
+
+        pairs = [
+            ( 'a', 'b' ),
+            ( 'b', 'a' ),
+            ( 'child', 'parent' ),
+        ]
+
+        self.assertEqual( T.ComputePertinentPairs( pairs, [ 'child' ] ), { ( 'child', 'parent' ) } )
+
+        # the cycle pair: seeding a reaches b and back
+
+        self.assertEqual( T.ComputePertinentPairs( pairs, [ 'a' ] ), { ( 'a', 'b' ), ( 'b', 'a' ) } )
+
+
+    def test_chain_walk_up_and_down( self ):
+
+        pairs = [
+            ( 'greatgrand', 'gg_parent' ),
+            ( 'gg_parent', 'g_parent' ),
+            ( 'g_parent', 'mid' ),
+            ( 'mid', 'leaf' ),
+            ( 'other_root', 'unrelated' ),
+        ]
+
+        # from mid: up to g_parent/gg_parent/greatgrand, down to leaf,
+        # but never the unrelated island
+
+        expected = {
+            ( 'g_parent', 'mid' ),
+            ( 'mid', 'leaf' ),
+            ( 'gg_parent', 'g_parent' ),
+            ( 'greatgrand', 'gg_parent' ),
+        }
+
+        self.assertEqual( T.ComputePertinentPairs( pairs, [ 'mid' ] ), expected )
+
+
+    def test_cycle_safe( self ):
+
+        pairs = [
+            ( 'a', 'b' ),
+            ( 'b', 'c' ),
+            ( 'c', 'a' ),
+            ( 'x', 'a' ),
+        ]
+
+        result = T.ComputePertinentPairs( pairs, [ 'x' ] )
+
+        self.assertEqual( result, set( pairs ) )
+
+
 if __name__ == '__main__':
 
     unittest.main()

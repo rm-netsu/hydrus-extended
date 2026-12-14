@@ -1,0 +1,44 @@
+# Hydrus Extended -- hx.kvmeta: label predicates activate from the autocomplete list
+#
+# Part of the thin-fork patch layer over upstream hydrus (v698).
+# Applies to: hydrus/client/gui/lists/ClientGUIListBoxesData.py
+# Purpose: ListBoxItemPredicate.GetSearchPredicates returns [] for label predicates, so clicking an 'hx.kvmeta:...' row in the dropdown did nothing -- return ours instead
+#
+# This patch only adds a guarded hook into `hx` (Hydrus Extended). All
+# logic lives in the hx/ package; every hook is wrapped so a failure
+# inside the extension can never break the vanilla client.
+--- a/hydrus/client/gui/lists/ClientGUIListBoxesData.py
++++ b/hydrus/client/gui/lists/ClientGUIListBoxesData.py
+@@ -626,22 +626,29 @@
+         
+         return rows_of_texts_and_namespaces
+         
+     
+     def GetSearchPredicates( self ) -> list[ ClientSearchPredicate.Predicate ]:
+         
+         if self._predicate.GetType() in ( ClientSearchPredicate.PREDICATE_TYPE_LABEL, ClientSearchPredicate.PREDICATE_TYPE_PARENT ):
+             
+-            return []
+-            
+-        else:
++            # added by Hydrus Extended -- 'hx.kvmeta:' label predicates are real search predicates
++            import hx
++            
++            if not hx.HXHooks.IsKVMetaSearchPredicate( self._predicate ):
++            
++                return []
+             
+             return [ self._predicate ]
+             
++        else:
++            
++            return [ self._predicate ]
++            
+         
+     
+     def GetTags( self ) -> set[ str ]:
+         
+         if self._predicate.GetType() == ClientSearchPredicate.PREDICATE_TYPE_TAG:
+             
+             tag = self._predicate.GetValue()
+             

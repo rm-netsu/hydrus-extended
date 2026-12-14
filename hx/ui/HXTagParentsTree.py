@@ -353,6 +353,58 @@ def BuildTagParentsTree( pairs ) -> TagParentsTree:
     )
 
 
+def ComputePertinentPairs( all_pairs, seed_tags ) -> set:
+    """The pairs relevant to the seed tags (the two-pane view's filter).
+
+    Every pair whose child OR parent is reachable from a seed tag by
+    walking parents up or children down -- the whole (grand)parent and
+    (grand)child chains around the seeds (the seeds themselves count).
+    Empty seeds -> the empty set, which the caller reads as 'no
+    narrowing; show everything'. Cycle-safe, deterministic.
+    """
+
+    seeds = { tag for tag in seed_tags if tag }
+
+    if not seeds:
+
+        return set()
+
+    parents_of: dict[ str, set[ str ] ] = {}
+    children_of: dict[ str, set[ str ] ] = {}
+
+    for ( child, parent ) in all_pairs:
+
+        parents_of.setdefault( child, set() ).add( parent )
+
+        children_of.setdefault( parent, set() ).add( child )
+
+    closure = set( seeds )
+
+    stack = list( seeds )
+
+    while stack:
+
+        tag = stack.pop()
+
+        for parent in parents_of.get( tag, () ):
+
+            if parent not in closure:
+
+                closure.add( parent )
+
+                stack.append( parent )
+
+        for child in children_of.get( tag, () ):
+
+            if child not in closure:
+
+                closure.add( child )
+
+                stack.append( child )
+
+    return { ( child, parent ) for ( child, parent ) in all_pairs if child in closure or parent in closure }
+
+
 def _Chain( node: TagParentsTreeNode, node_parent: dict ) -> list[ TagParentsTreeNode ]:
     """node up to its root, inclusive."""
 

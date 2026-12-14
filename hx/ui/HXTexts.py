@@ -86,9 +86,9 @@ Tags and files:
 [[species:dog]]                      a link to that tag's wiki page
 [[character:jane harker|Jane]]       ...with your own display text
 
-id:123                               an inline thumbnail of file id 123
-sha256:<64 hex chars>                ditto, by sha256 hash
-kvmeta:art.source:deviantart         ditto, the newest file whose kvmeta
+![[id:123]]                          an inline thumbnail of file id 123
+![[sha256:<64 hex chars>]]           ditto, by sha256 hash
+![[kvmeta:art.source:deviantart]]    ditto, the newest file whose kvmeta
                                      'art.source' equals 'deviantart'
 
 Clicking a tag link opens that tag's wiki page; clicking an embedded
@@ -97,9 +97,11 @@ kvmeta lookup the newest import wins. A ref that matches no file shows
 a small 'file not found' chip instead.
 
 Notes:
-- an unquoted kvmeta value runs to the next whitespace; sentence
-  punctuation right behind it is ignored -- quote the value
-  (kvmeta:art.note:"see this.") if you need spaces or trailing dots
+- the '![[...]]' wrapper means file embed; the same inner text in plain
+  '[[...]]' stays a tag link
+- a kvmeta value is everything up to the closing ']]' (spaces are
+  fine); quote it ("double quotes") only if it must contain ']]'
+  itself
 - tokens inside `inline code` or fenced code blocks stay literal
 - the preview tab shows file embeds as `[file: ...]` chips (they load
   on the view tab); tag links are live in both
