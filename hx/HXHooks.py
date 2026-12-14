@@ -104,6 +104,31 @@ def AddTagWikiMenuItems( listbox, menu, tag ) -> None:
     _SafeCall( 'tagwiki tag menu', work )
 
 
+# --- hx: tag parents tree editor ---
+
+def ManageTagParents( win, tags = None ) -> bool:
+    """Patch hook (ClientGUI._ManageTagParents and the tag listbox
+    'parent' menu command): open the tree editor instead of the built-in
+    two-column dialog.
+
+    Returns True when the tree editor ran; False (any failure) tells the
+    caller to fall back to the vanilla dialog, so the menu entry always
+    works.
+    """
+
+    def work():
+
+        from hx.ui import HXUIActions
+
+        HXUIActions.LaunchManageTagParentsTree( win, tags = tags )
+
+        return True
+
+    result = _SafeCall( 'manage tag parents tree editor', work )
+
+    return result is True
+
+
 # --- hx.kvmeta: search predicates ---
 
 def IsKVMetaPredicateText( text ) -> bool:

@@ -1,0 +1,38 @@
+# Hydrus Extended -- tag parents tree editor from tag lists
+#
+# Part of the thin-fork patch layer over upstream hydrus (v698).
+# Applies to: hydrus/client/gui/lists/ClientGUIListBoxes.py
+# Purpose: the right-click manage-parents command on a tag opens the hx tree editor instead of the built-in two-column dialog (falls back on any error)
+#
+# This patch only adds a guarded hook into `hx` (Hydrus Extended). All
+# logic lives in the hx/ package; every hook is wrapped so a failure
+# inside the extension can never break the vanilla client.
+--- a/hydrus/client/gui/lists/ClientGUIListBoxes.py
++++ b/hydrus/client/gui/lists/ClientGUIListBoxes.py
+@@ -3447,16 +3447,26 @@
+                 
+                 title = 'manage tag parents'
+                 
+             elif command == 'sibling':
+                 
+                 title = 'manage tag siblings'
+                 
+             
++            # added by Hydrus Extended -- the tree editor replaces the built-in two-column dialog
++            if command == 'parent':
++                
++                import hx
++                
++                if hx.HXHooks.ManageTagParents( self, tags ):
++                    
++                    return
++                    
++            
+             from hydrus.client.gui import ClientGUITopLevelWindowsPanels
+             
+             with ClientGUITopLevelWindowsPanels.DialogManage( self, title ) as dlg:
+                 
+                 if command == 'parent':
+                     
+                     from hydrus.client.gui.metadata import ClientGUIManageTagParents
+                     

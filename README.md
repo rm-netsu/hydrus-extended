@@ -24,7 +24,7 @@ and **TagWiki**: e621-style wiki pages for tags.
 2. **Everything new lives in the `hx/` package** — no new "smeared"
    changes inside upstream code.
 3. **Upstream changes are only small hook patches** in `patches/`
-   (10 hook points across 10 files; each calls into `hx.HXHooks.*` and is
+   (13 hook points across 11 files; each calls into `hx.HXHooks.*` and is
    wrapped so a failure inside the extension can never crash the
    vanilla client).
 4. **Separate database files.** Every ext-service keeps its data in its
@@ -47,6 +47,8 @@ and **TagWiki**: e621-style wiki pages for tags.
 | `0009` | `hydrus/client/search/ClientSearchPredicate.py` | let `hx.kvmeta:` predicates test a media result |
 | `0010` | `hydrus/client/networking/api/ClientLocalServerCore.py` | route `hx.kvmeta:` API search strings through the system-predicate parser |
 | `0011` | `hydrus/client/gui/lists/ClientGUIListBoxes.py` | "tag wiki…" item for the selected tag in every tag listbox context menu |
+| `0012` | `hydrus/client/gui/ClientGUI.py` | `tags > parents` opens the hx **tag parents tree editor** (falls back to the built-in dialog on any error) |
+| `0013` | `hydrus/client/gui/lists/ClientGUIListBoxes.py` | the right-click "manage parent relations" command on a tag opens the same tree editor |
 
 ## The KVMeta service
 
@@ -190,6 +192,29 @@ Details:
   re-render).
 
 ## UI (English, client style)
+
+- **tags > parents** — the **tag parents tree editor** replaces the
+  built-in two-column dialog (right-click *manage parent relations* on
+  any tag opens it too; any error inside `hx` falls back to the vanilla
+  dialog). One page per tag service, showing the whole parent graph as
+  a tree where every tag appears exactly once: a single-parent tag
+  hangs under its parent; a multi-parent tag hangs under a **branch
+  node** labelled with its exact parent combination (`parent1 +
+  parent2` — every unique combination is its own branch, shared by all
+  tags with that exact parent set); a branch sits at the **nearest
+  common ancestor** of its parents — directly under it when they are
+  all its direct children, otherwise under one anonymous `~` node that
+  groups everything converging there. Editing: context menus (add
+  child/parent tags, detach from any parent, strip a parent out of a
+  combination, detach a whole branch), drag a tag onto another to
+  connect or re-parent it, a quick-add row (`child -> parent`, paste-
+  friendly, cartesian over multiple staged tags), filter box, expand/
+  collapse, import/export of child-parent line pairs (clipboard / .txt),
+  pending/petitioned marks in the status column, and the same sync-
+  status reporting as before. OK commits through the normal content-
+  update pipeline (identical semantics to the old dialog, tag
+  repositories included); cycles in broken repository data are shown
+  as marked extra roots instead of exploding;
 
 - `manage → key-value metadata (KVMeta)` (file / selection context
   menu): key tree **with a current-value column** and a filter; the
@@ -336,6 +361,15 @@ python tools/kvmeta_cli.py --db-dir db purge-orphans   # cleans entries for hash
 
 ## Version history
 
+- **0.4.0** — the built-in two-column "manage tag parents" dialog is
+  replaced by a **tree editor** for parent-child tag relations: the DAG
+  is laid out as a tree (one node per tag, a branch node per unique
+  parent combination, an anonymous `~` node at the nearest common
+  ancestor), editable through context menus, drag & drop and a quick-add
+  row; filter, expand/collapse, pair import/export, pending/petitioned
+  marks, per-service sync status, and the unchanged OK/commit pipeline.
+  Reached from `tags > parents` and the tag right-click menu; falls
+  back to the vanilla dialog if `hx` fails.
 - **0.3.0** — TagWiki: the page body gains wiki markup — `[[tag]]` /
   `[[tag\|display]]` links between tags (routed to the target tag's wiki
   page, live in view *and* preview) and embedded inline thumbnails by

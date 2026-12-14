@@ -1,8 +1,8 @@
 {
     "name": "Hydrus Extended",
     "technical_name": "hydrus-extended",
-    "version": "0.3.0",
-    "description": "Thin fork layer (portable patch set) over upstream hydrus, adding ext-services: KVMeta (key-value file metadata) and TagWiki (per-tag wiki pages).",
+    "version": "0.4.0",
+    "description": "Thin fork layer (portable patch set) over upstream hydrus: ext-services KVMeta (key-value file metadata) and TagWiki (per-tag wiki pages), plus a tree editor for tag parent relations.",
     "license": "WTFPL",
     "upstream": {
         "repo": "https://github.com/hydrusnetwork/hydrus",

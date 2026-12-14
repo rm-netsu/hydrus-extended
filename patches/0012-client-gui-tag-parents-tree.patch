@@ -1,0 +1,35 @@
+# Hydrus Extended -- tag parents tree editor
+#
+# Part of the thin-fork patch layer over upstream hydrus (v698).
+# Applies to: hydrus/client/gui/ClientGUI.py
+# Purpose: the tags-menu parents dialog is replaced by the hx tree editor (falls back to the built-in two-column one on any error)
+#
+# This patch only adds a guarded hook into `hx` (Hydrus Extended). All
+# logic lives in the hx/ package; every hook is wrapped so a failure
+# inside the extension can never break the vanilla client.
+--- a/hydrus/client/gui/ClientGUI.py
++++ b/hydrus/client/gui/ClientGUI.py
+@@ -5216,16 +5216,23 @@
+                 
+                 self._controller.Write( 'tag_display_application', edited_master_service_keys_to_sibling_applicable_service_keys, edited_master_service_keys_to_parent_applicable_service_keys )
+                 
+             
+         
+     
+     def _ManageTagParents( self ):
+         
++        # added by Hydrus Extended -- the tree editor replaces the built-in two-column dialog
++        import hx
++        
++        if hx.HXHooks.ManageTagParents( self ):
++            
++            return
++            
+         with ClientGUITopLevelWindowsPanels.DialogManage( self, 'manage tag parents' ) as dlg:
+             
+             panel = ClientGUIManageTagParents.ManageTagParents( dlg )
+             
+             dlg.SetPanel( panel )
+             
+             dlg.exec()
+             

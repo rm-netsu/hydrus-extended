@@ -254,6 +254,20 @@ def LaunchTagWikiBrowser( win ) -> None:
 
     _LaunchNullipotentDialog( win, 'tagwiki browser', 'hx_tagwiki_browser_dialog', factory )
 
+def LaunchManageTagParentsTree( win, tags = None ) -> None:
+    """The tags-menu 'parents' action: the tree editor (a manage dialog
+    with OK / cancel, exactly like the built-in two-column one)."""
+
+    from hx.ui import HXDialogManageTagParents
+
+    with ClientGUITopLevelWindowsPanels.DialogManage( win, 'manage tag parents' ) as dlg:
+
+        panel = HXDialogManageTagParents.ManageTagParentsTree( dlg, tags = tags )
+
+        dlg.SetPanel( panel )
+
+        dlg.exec()
+
 
 def LaunchTagWikiPage( win, tag, tag_service_key = None ) -> None:
 

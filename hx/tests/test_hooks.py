@@ -160,6 +160,76 @@ class TestHooks( unittest.TestCase ):
         self.assertIn( 'Hydrus Extended: error in tagwiki tag menu', output.getvalue() )
 
 
+    def test_manage_tag_parents( self ):
+
+        # the parents-dialog hook must forward ( win, tags ) and report
+        # True so the patched menu skips the vanilla two-column dialog
+
+        calls = []
+
+        ui_actions = types.ModuleType( 'HXUIActions' )
+
+        def launch( win, tags = None ):
+
+            calls.append( ( win, tags ) )
+
+        ui_actions.LaunchManageTagParentsTree = launch
+
+        ui_stub = types.ModuleType( 'hx.ui' )
+        ui_stub.HXUIActions = ui_actions
+
+        output = io.StringIO()
+
+        with (
+            mock.patch.dict( sys.modules, { 'hx.ui' : ui_stub } ),
+            contextlib.redirect_stdout( output )
+        ):
+
+            with_tags = HXHooks.ManageTagParents( self._frame, [ 'species:dog' ] )
+
+            without_tags = HXHooks.ManageTagParents( self._frame )
+
+            with_empty_tags = HXHooks.ManageTagParents( self._frame, [] )
+
+        self.assertTrue( with_tags )
+        self.assertTrue( without_tags )
+        self.assertTrue( with_empty_tags )
+
+        self.assertEqual( calls, [ ( self._frame, [ 'species:dog' ] ), ( self._frame, None ), ( self._frame, [] ) ] )
+
+        self._AssertSilent( output.getvalue() )
+
+
+    def test_manage_tag_parents_error_returns_false( self ):
+
+        # a broken extension must return False so the caller falls back
+        # to the built-in dialog (the menu entry never dies)
+
+        ui_actions = types.ModuleType( 'HXUIActions' )
+
+        def boom( win, tags = None ):
+
+            raise RuntimeError( 'tree editor exploded' )
+
+        ui_actions.LaunchManageTagParentsTree = boom
+
+        ui_stub = types.ModuleType( 'hx.ui' )
+        ui_stub.HXUIActions = ui_actions
+
+        output = io.StringIO()
+
+        with (
+            mock.patch.dict( sys.modules, { 'hx.ui' : ui_stub } ),
+            contextlib.redirect_stdout( output )
+        ):
+
+            result = HXHooks.ManageTagParents( self._frame, [ 'species:dog' ] )
+
+        self.assertFalse( result )
+
+        self.assertIn( 'Hydrus Extended: error in manage tag parents tree editor', output.getvalue() )
+
+
     def test_raising_action_never_escapes_the_hook( self ):
 
         calls = []
