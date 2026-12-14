@@ -1,0 +1,36 @@
+# Hydrus Extended -- pages sidebar (core): tree-capable tag list
+#
+# Part of the thin-fork patch layer over upstream hydrus (v698).
+# Applies to: hydrus/client/gui/pages/ClientGUISidebarCore.py
+# Purpose: same as 0019, for the non-query pages sidebar's 'selection
+# tags' listbox (file system pages etc.) -- namespace-tree controller
+# under the shared 'search page tag list' option.
+#
+# This patch only adds a guarded hook into `hx` (Hydrus Extended). All
+# logic lives in the hx/ package; every hook is wrapped so a failure
+# inside the extension can never break the vanilla client.
+--- a/hydrus/client/gui/pages/ClientGUISidebarCore.py
++++ b/hydrus/client/gui/pages/ClientGUISidebarCore.py
+@@ -254,16 +254,22 @@
+             
+             tag_display_type = CG.client_controller.new_options.GetInteger( 'tag_list_tag_display_type_sidebar' )
+             
+         
+         self._current_selection_tags_box = ClientGUIListBoxes.StaticBoxSorterForListBoxTags( self, 'selection tags', CC.TAG_PRESENTATION_SEARCH_PAGE )
+         
+         self._current_selection_tags_list = ListBoxTagsMediaSidebar( self._current_selection_tags_box, self._page_manager, self._page_key, tag_display_type = tag_display_type )
+         
++        # added by Hydrus Extended -- this tag list can be a namespace tree
++        # (options dialog, 'extended' page: 'search page tag list')
++        import hx
++        
++        hx.HXHooks.SetTagsListBoxTreeLocation( self._current_selection_tags_list, 'search_page' )
++        
+         self._current_selection_tags_box.SetTagsBox( self._current_selection_tags_list )
+         
+         QP.AddToLayout( sizer, self._current_selection_tags_box, CC.FLAGS_EXPAND_BOTH_WAYS )
+         
+     
+     def _SortChanged( self, media_sort ):
+         
+         self._page_manager.SetVariable( 'media_sort', media_sort )

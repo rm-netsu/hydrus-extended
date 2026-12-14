@@ -1,0 +1,43 @@
+# Hydrus Extended -- media viewer background tags: namespace-tree mode
+#
+# Part of the thin-fork patch layer over upstream hydrus (v698).
+# Applies to: hydrus/client/gui/canvas/ClientGUICanvas.py
+# Purpose: before the tags hover window pops in, the canvas draws a flat
+# copy of the file's tags in its top-left background (the 'draw tags
+# hover in media viewer background' option, on by default); when the
+# media viewer tag list is a namespace tree (options dialog, 'extended'
+# page), paint the same tree the hover window shows instead.
+#
+# This patch only adds a guarded hook into `hx` (Hydrus Extended). All
+# logic lives in the hx/ package; every hook is wrapped so a failure
+# inside the extension can never break the vanilla client.
+--- a/hydrus/client/gui/canvas/ClientGUICanvas.py
++++ b/hydrus/client/gui/canvas/ClientGUICanvas.py
+@@ -2701,16 +2701,27 @@
+             
+             painter.restore()
+             
+         
+     
+     def _DrawTags( self, painter: QG.QPainter ):
+         
+         # tags on the top left
++
++        # added by Hydrus Extended -- when the media viewer tag list is a
++        # namespace tree (options dialog, 'extended' page), paint the same
++        # tree the tags hover window shows (grouping rows, indents, bare
++        # subtag leaves) instead of this flat copy
++        import hx
++        
++        if hx.HXHooks.DrawTagsHoverBackground( self, painter ):
++            
++            return
++        
+         
+         painter.save()
+         
+         try:
+             
+             font = self._tags_hover.GetListBoxFont()
+             
+             painter.setFont( font )

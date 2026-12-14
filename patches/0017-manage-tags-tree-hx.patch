@@ -1,0 +1,36 @@
+# Hydrus Extended -- manage tags dialog: tree-capable tag list
+#
+# Part of the thin-fork patch layer over upstream hydrus (v698).
+# Applies to: hydrus/client/gui/metadata/ClientGUIManageTags.py
+# Purpose: give the dialog's 'tags' listbox its namespace-tree controller
+# (options dialog, 'extended' page: 'manage tags dialog tag list' --
+# flat list by default, the tree groups tags by namespace).
+#
+# This patch only adds a guarded hook into `hx` (Hydrus Extended). All
+# logic lives in the hx/ package; every hook is wrapped so a failure
+# inside the extension can never break the vanilla client.
+--- a/hydrus/client/gui/metadata/ClientGUIManageTags.py
++++ b/hydrus/client/gui/metadata/ClientGUIManageTags.py
+@@ -453,16 +453,22 @@
+             self._i_am_local_tag_service = self._service.GetServiceType() == HC.LOCAL_TAG
+             
+             tags_panel = QW.QWidget( self )
+             
+             self._tags_box_sorter = ClientGUIListBoxes.StaticBoxSorterForListBoxTags( tags_panel, 'tags', self._tag_presentation_location, show_siblings_sort = True )
+             
+             self._tags_box = ClientGUIListBoxes.ListBoxTagsMediaTagsDialog( self._tags_box_sorter, self._tag_presentation_location, self.EnterTagsFromListActivation, self.RemoveTagsFromListDelete )
+             
++            # added by Hydrus Extended -- this tag list can be a namespace tree
++            # (options dialog, 'extended' page: 'manage tags dialog tag list')
++            import hx
++            
++            hx.HXHooks.SetTagsListBoxTreeLocation( self._tags_box, 'manage_tags' )
++            
+             self._tags_box_sorter.SetTagsBox( self._tags_box )
+             
+             #
+             
+             self._new_options = CG.client_controller.new_options
+             
+             if self._i_am_local_tag_service:
+                 

@@ -194,6 +194,63 @@ class TestUISources( unittest.TestCase ):
         )
 
 
+    def test_tag_list_trees_wiring( self ):
+
+        # 0.7.0: the file tag lists (search page sidebar, manage tags
+        # dialog, media viewer hover) can each switch between the flat
+        # list and the namespace tree, per place, from the options
+        # dialog
+
+        source = _UI_SOURCES[ 'HXTagListTrees.py' ]
+
+        # the two modes, the three places, the setting prefix
+
+        self.assertIn( "MODE_FLAT = 'flat'", source )
+        self.assertIn( "MODE_TREE = 'tree'", source )
+
+        self.assertIn( "LOCATION_SEARCH_PAGE = 'search_page'", source )
+        self.assertIn( "LOCATION_MANAGE_TAGS = 'manage_tags'", source )
+        self.assertIn( "LOCATION_MEDIA_VIEWER = 'media_viewer'", source )
+
+        self.assertIn( "SETTING_KEY_PREFIX = 'tag_list_display_'", source )
+
+        # the layout itself comes from the pure tree module
+
+        self.assertIn( 'from hx.ui import HXTagTree', source )
+
+        self.assertIn( 'HXTagTree.BuildTagTree(', source )
+
+        # the controller funnels the patched upstream entry points
+
+        self.assertIn( 'def Rebuild( self )', source )
+        self.assertIn( 'def GetIndentPixels( self, term )', source )
+        self.assertIn( 'def HandleClick( self, event )', source )
+        self.assertIn( 'def RefreshAfterSettingsChange( self )', source )
+
+        # 0.7.0 finalize: leaf rows drop the redundant namespace prefix,
+        # and the media viewer's background copy paints the same tree
+
+        self.assertIn( 'def StripNamespaceFromRowTexts( self, term, rows )', source )
+
+        self.assertIn( 'def DrawBackgroundTreeTags( canvas, painter ) -> bool:', source )
+
+        background = source.split( 'def DrawBackgroundTreeTags' )[ 1 ].split( '\ndef ' )[ 0 ]
+
+        self.assertIn( 'LOCATION_MEDIA_VIEWER', background )
+        self.assertIn( '_GetRowsOfTextsAndColours( term )', background )
+        self.assertIn( 'StripNamespaceFromRowTexts( term, rows_of_texts_and_colours )', background )
+        self.assertIn( 'GetIndentPixels( term )', background )
+
+        # settings go through HXUISettings, never a direct db touch
+
+        self.assertIn( 'from hx.ui import HXUISettings', source )
+        self.assertIn( 'HXUISettings.GetUISetting( SETTING_KEY_PREFIX + location_key', source )
+        self.assertIn( 'HXUISettings.SetUISetting( SETTING_KEY_PREFIX + location_key', source )
+
+        # no Qt import at module scope (tests import this module raw)
+
+        self.assertNotIn( 'from qtpy import', source.split( 'def GetDisplayMode' )[0] )
+
     def test_no_bare_call_to_undefined_name( self ):
 
         # 0.5.1 regression: _LaunchNullipotentDialog called
@@ -261,3 +318,42 @@ class TestUISources( unittest.TestCase ):
                     )
 
 
+    def test_tree_hooks_are_wired_into_the_patches( self ):
+
+        # 0.7.0 finalize: the new tree hooks must actually be called by
+        # the upstream patches (a hook that exists but is never reached
+        # silently does nothing -- the whole point of the 0.1.1 bug)
+        #
+        # the patches/ directory lives in the repository only; assembled
+        # build trees (build.py verify) do not carry it, and the test
+        # skips there
+
+        repo_root = pathlib.Path( __file__ ).parent.parent.parent
+
+        patches_dir = repo_root / 'patches'
+
+        if not patches_dir.is_dir():
+
+            self.skipTest( 'no patches/ directory in this tree (assembled build)' )
+
+        patch_0016 = ( patches_dir / '0016-listboxes-tag-trees-hx.patch' ).read_text( encoding = 'utf-8' )
+        patch_0021 = ( patches_dir / '0021-canvas-background-tags-tree-hx.patch' ).read_text( encoding = 'utf-8' )
+
+        # the _Redraw strip: leaf rows drop their redundant 'ns:' prefix
+
+        self.assertIn( 'hx.HXHooks.AdjustListBoxRowTexts( self, term, rows_of_texts_and_colours )', patch_0016 )
+
+        # the media viewer's background copy follows the tree setting
+
+        self.assertIn( 'hx.HXHooks.DrawTagsHoverBackground( self, painter )', patch_0021 )
+
+        # and both patches keep the thin-fork rule: guarded hooks only
+
+        for patch_text in ( patch_0016, patch_0021 ):
+
+            self.assertIn( '# added by Hydrus Extended', patch_text )
+
+
+if __name__ == '__main__':
+
+    unittest.main()

@@ -1,0 +1,36 @@
+# Hydrus Extended -- search page sidebar: tree-capable tag list
+#
+# Part of the thin-fork patch layer over upstream hydrus (v698).
+# Applies to: hydrus/client/gui/pages/ClientGUISidebarQuery.py
+# Purpose: give the search page's 'selection tags' sidebar listbox its
+# namespace-tree controller (options dialog, 'extended' page:
+# 'search page tag list' -- flat list by default).
+#
+# This patch only adds a guarded hook into `hx` (Hydrus Extended). All
+# logic lives in the hx/ package; every hook is wrapped so a failure
+# inside the extension can never break the vanilla client.
+--- a/hydrus/client/gui/pages/ClientGUISidebarQuery.py
++++ b/hydrus/client/gui/pages/ClientGUISidebarQuery.py
+@@ -215,16 +215,22 @@
+     def _MakeCurrentSelectionTagsBox( self, sizer, **kwargs ):
+         
+         tag_display_type = CG.client_controller.new_options.GetInteger( 'tag_list_tag_display_type_sidebar' )
+         
+         self._current_selection_tags_box = ClientGUIListBoxes.StaticBoxSorterForListBoxTags( self, 'selection tags', CC.TAG_PRESENTATION_SEARCH_PAGE )
+         
+         self._current_selection_tags_list = ClientGUISidebarCore.ListBoxTagsMediaSidebar( self._current_selection_tags_box, self._page_manager, self._page_key, tag_display_type = tag_display_type, tag_autocomplete = self._tag_autocomplete )
+         
++        # added by Hydrus Extended -- this tag list can be a namespace tree
++        # (options dialog, 'extended' page: 'search page tag list')
++        import hx
++        
++        hx.HXHooks.SetTagsListBoxTreeLocation( self._current_selection_tags_list, 'search_page' )
++        
+         self._current_selection_tags_box.SetTagsBox( self._current_selection_tags_list )
+         
+         file_search_context = self._page_manager.GetVariable( 'file_search_context' )
+         
+         file_search_context.FixMissingServices( CG.client_controller.services_manager.FilterValidServiceKeys )
+         
+         tag_service_key = file_search_context.GetTagContext().service_key
+         

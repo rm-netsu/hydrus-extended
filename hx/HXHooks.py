@@ -392,6 +392,172 @@ def GetKVMetaFileSystemPredicates() -> list:
     return _SafeCall( 'kvmeta autocomplete suggestions', work ) or []
 
 
+# --- hx: file tag list namespace trees (0.7.0) ---
+
+def SetTagsListBoxTreeLocation( listbox, location_key: str ) -> None:
+    """Patch hook (the three file tag list construction sites: the
+    search page sidebars, the manage tags dialog, the media viewer tags
+    hover): give the fresh listbox its tree controller.
+
+    ``location_key`` is one of HXTagListTrees.LOCATION_LABELS
+    ('search_page' / 'manage_tags' / 'media_viewer'); the flat/tree mode
+    itself is read from the settings on every layout, so the attach is
+    static and the mode can flip any time.
+    """
+
+    def work():
+
+        from hx.ui import HXTagListTrees
+
+        HXTagListTrees.AttachToListBox( listbox, location_key )
+
+    _SafeCall( 'tag list tree attach', work )
+
+
+def _GetTreeController( listbox ):
+    """The tree controller of a listbox, or None. Hot-path helper: no
+    hx.ui import, no traceback spam -- the paint / data-change hooks
+    run on every listbox, controller or not."""
+
+    try:
+
+        return getattr( listbox, '_hx_tree_controller', None )
+
+    except Exception:
+
+        return None
+
+
+def ListBoxDataChanging( listbox ) -> None:
+    """Patch hook (ListBox._DataHasChanged, start): re-derive the tree
+    layout before the widget computes its geometry from the (now
+    interleaved) terms. No-op for every listbox without a controller.
+    """
+
+    controller = _GetTreeController( listbox )
+
+    if controller is None:
+
+        return
+
+    try:
+
+        controller.Rebuild()
+
+    except Exception:
+
+        traceback.print_exc()
+
+
+def ListBoxTagsSorted( listbox ) -> None:
+    """Patch hook (ListBoxTagsMedia._Sort, end): upstream sorts the flat
+    term list, which scrambles the tree -- re-apply the layout (and for
+    lists that left tree mode, the flat path restores the native sort).
+    """
+
+    controller = _GetTreeController( listbox )
+
+    if controller is None:
+
+        return
+
+    try:
+
+        controller.Rebuild()
+
+    except Exception:
+
+        traceback.print_exc()
+
+
+def GetListBoxRowIndentPixels( listbox, term ) -> int:
+    """Patch hook (ListBox._Redraw): the x indent of one visible row in
+    tree mode. Must stay cheap and never raise -- it runs per painted
+    row; 0 for flat lists and root rows.
+    """
+
+    controller = _GetTreeController( listbox )
+
+    if controller is None:
+
+        return 0
+
+    try:
+
+        return controller.GetIndentPixels( term )
+
+    except Exception:
+
+        return 0
+
+
+def HandleListBoxClick( listbox, event ) -> bool:
+    """Patch hook (ListBox._HandleClick, start): a left click on a
+    namespace grouping row toggles expand / collapse. Returns True when
+    the click was consumed (upstream then skips its selection logic).
+    """
+
+    controller = _GetTreeController( listbox )
+
+    if controller is None:
+
+        return False
+
+    try:
+
+        return controller.HandleClick( event ) is True
+
+    except Exception:
+
+        traceback.print_exc()
+
+        return False
+
+
+def AdjustListBoxRowTexts( listbox, term, rows ) -> None:
+    """Patch hook (ListBox._Redraw, right after _GetRowsOfTextsAndColours):
+    in namespace-tree mode the namespace is already the grouping row
+    above a leaf, so the leaf's own text drops its redundant 'ns:'
+    prefix. Mutates `rows` in place; no-op for flat lists.
+    """
+
+    controller = _GetTreeController( listbox )
+
+    if controller is None:
+
+        return
+
+    try:
+
+        controller.StripNamespaceFromRowTexts( term, rows )
+
+    except Exception:
+
+        traceback.print_exc()
+
+
+def DrawTagsHoverBackground( canvas, painter ) -> bool:
+    """Patch hook (ClientGUICanvas._DrawTags, start): the canvas draws a
+    flat copy of the file's tags in its background before the tags hover
+    window pops in -- when the media viewer tag list is the namespace
+    tree, paint the tree instead (same rows, indents and bare-subtag
+    leaves the hover window shows).
+
+    Returns True when the tree was painted (the caller skips its flat
+    drawing); False falls back to the vanilla painting.
+    """
+
+    def work():
+
+        from hx.ui import HXTagListTrees
+
+        return HXTagListTrees.DrawBackgroundTreeTags( canvas, painter )
+
+    result = _SafeCall( 'background tag tree drawing', work )
+
+    return result is True
+
+
 def DrawThumbnailKVMetaIcons( painter, media, width, thumbnail_border, current_y, icon_size, draw_background, background_colour ) -> int:
     """Patch hook (ClientGUIMediaResultsPanelThumbnails, after the rating
     rows): draw the matched kvmeta icon-rule row in the top-right corner

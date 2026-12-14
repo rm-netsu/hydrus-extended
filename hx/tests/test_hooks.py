@@ -684,3 +684,76 @@ class TestThumbnailIconHook( unittest.TestCase ):
             # a bad return is a soft fallback, not an error
 
             self.assertEqual( output, '' )
+
+
+class TestDrawTagsHoverBackgroundHook( unittest.TestCase ):
+    """The media viewer background-tags hook (patch 0021): the canvas's
+    flat pre-hover copy of the file's tags funnels through
+    HXTagListTrees.DrawBackgroundTreeTags -- True means the tree was
+    painted (the canvas skips its own drawing), False falls back to the
+    vanilla flat painting, and a failure inside the extension must never
+    break the canvas paint."""
+
+    def _RunWithTreesStub( self, draw_func ):
+
+        trees = types.ModuleType( 'HXTagListTrees' )
+        trees.DrawBackgroundTreeTags = draw_func
+
+        ui_stub = types.ModuleType( 'hx.ui' )
+        ui_stub.HXTagListTrees = trees
+
+        output = io.StringIO()
+
+        with (
+            mock.patch.dict( sys.modules, { 'hx.ui' : ui_stub } ),
+            contextlib.redirect_stdout( output )
+        ):
+
+            result = HXHooks.DrawTagsHoverBackground( 'canvas', 'painter' )
+
+        return ( result, output.getvalue() )
+
+
+    def test_true_means_painted( self ):
+
+        calls = []
+
+        def draw( canvas, painter ):
+
+            calls.append( ( canvas, painter ) )
+
+            return True
+
+        ( result, output ) = self._RunWithTreesStub( draw )
+
+        self.assertTrue( result is True )
+        self.assertEqual( calls, [ ( 'canvas', 'painter' ) ] )
+        self.assertEqual( output, '' )
+
+
+    def test_false_falls_back_to_the_native_drawing( self ):
+
+        ( result, output ) = self._RunWithTreesStub( lambda canvas, painter: False )
+
+        self.assertFalse( result )
+        self.assertEqual( output, '' )
+
+
+    def test_a_none_return_falls_back( self ):
+
+        ( result, output ) = self._RunWithTreesStub( lambda canvas, painter: None )
+
+        self.assertFalse( result )
+        self.assertEqual( output, '' )
+
+
+    def test_an_error_is_swallowed_and_falls_back( self ):
+
+        def draw( canvas, painter ):
+
+            raise RuntimeError( 'exploded' )
+
+        ( result, output ) = self._RunWithTreesStub( draw )
+
+        self.assertFalse( result )
+        self.assertIn( 'error in background tag tree drawing', output )
