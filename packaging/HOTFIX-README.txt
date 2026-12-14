@@ -1,55 +1,113 @@
 Hydrus Extended {version} — update notes
 =======================================================================
 
-What is new in {version} — three changes:
+What is new in {version} — six changes:
 
-1. TagWiki file embeds use wiki-style brackets now:
+1. All Hydrus Extended settings live in one place now: the menu
+   'extended > options' opens a standalone clone of the native options
+   dialog (same page list, same search box, same OK-applies-everything
+   behaviour).
 
-       ![[id:123]]                    thumbnail of file id 123
-       ![[sha256:<64 hex chars>]]     ditto, by sha256 hash
-       ![[kvmeta:art.source:xyz]]     ditto, newest file whose kvmeta
-                                      'art.source' equals 'xyz'
+       extended          the framework settings (file tag lists:
+                         flat / namespace tree, per place)
+       kvmeta            the kvmeta service section
+       tagwiki           the tagwiki service section (link navigation,
+                         browser page list)
 
-   The value runs to the closing ']]' (spaces are fine); quote it
-   ("double quotes") only if it must contain ']]' itself. The '!'
-   distinguishes file embeds from tag links: [[tag]] is still a link,
-   and an ![[...]] that is not an embed spec stays fully literal.
+   Every ext-service gets its own section there; future services
+   register theirs without touching the dialog again.
 
-   MIGRATION: pages written against 0.3.0-0.5.1 used bare tokens
-   (id:123 / sha256:... / kvmeta:k:v). Those now render as PLAIN TEXT.
-   Re-wrap them: id:123 becomes ![[id:123]], and so on.
+2. KVMeta keys and values copy and paste. In 'manage key-value
+   metadata':
 
-2. The 'hx.kvmeta:' search predicates are FIXED. They parsed fine and
-   the database side always worked, but two gui funnels silently
-   dropped every label predicate — so clicking a suggested
-   'hx.kvmeta:key' row in the autocomplete dropdown, or opening one
-   in a new page, did NOTHING. Now they enter the search like any
-   other predicate.
+       copy          the selected key and its value
+       copy all      every key the selection agrees on one value for
+                     (keys with mixed values across the files are
+                     skipped and reported -- a copy never silently
+                     picks one file's value)
+       paste         the clipboard back onto every selected file
 
-3. The tag parents dialog (tags -> parents) gained a view switch: a
-   radio box flips between the TREE view (the 0.4.0 editor) and the
-   new TWO-PANE view — the old two-column layout with every
-   (child -> parent) pair in a list and a children/parents workspace
-   underneath that narrows the list to the entered tags' whole
-   chains. The choice is remembered between sessions.
+   The copy format is small typed JSON and round-trips exactly;
+   paste also accepts hand-written lines
+
+       art.source: https://example.com/x
+       art.rating = 4
+
+   and infers the value types. The kvmeta browser gained 'copy keys'
+   (the selected keys, or every key visible under the filter).
+
+3. TagWiki previews render file embeds. The page dialog's preview tab
+   and the browser's preview panel resolve ![[id:..]] / ![[sha256:..]]
+   / ![[kvmeta:..]] tokens and load their thumbnails exactly like the
+   view tab (a ref matching no file shows a small 'file not found'
+   chip). In the browser preview, tag links open the page dialog and
+   clicking an embed opens the file. The browser window also keeps
+   itself inside your screen now: both panes scroll on their own, so
+   the dialog no longer grows scrollbars when a preview is showing.
+
+4. The TagWiki page viewer navigates in place. Clicking a [[tag]] link
+   opens that page in the SAME window and records a history entry --
+   the 'back' / 'forward' buttons above the tag row walk it (every
+   entry remembers the tag and the tag domain). The right-click menu
+   on a link always offers 'open here' and 'open in a new window', and
+   the click default itself is configurable:
+   extended > options > tagwiki > 'tag links in the page viewer'.
+
+5. The TagWiki browser's page list can be a TREE (radio box above the
+   list, choice remembered):
+
+       + artist
+           ar1
+       + character
+           ch1
+           ch2
+       + ns
+           aaa
+           + subns
+               bbb
+               ccc
+
+   Dotted namespaces nest (ns.subns:bbb hangs under ns -> subns ->
+   bbb); a leaf still shows title / last-modified, a double-click opens
+   the page, and the filter prunes whole branches. Also switchable in
+   extended > options > tagwiki.
+
+6. The file tag lists can be trees too, each place switchable on its
+   own (extended > options > extended > 'file tag lists'):
+
+       - the search page sidebar ('selection tags'),
+       - the manage tags dialog,
+       - the media viewer tags hover window.
+
+   Grouping nodes expand / collapse on click, branches sum their tag
+   counts, and a collapsed branch still answers copy /
+   autocomplete-context queries with its whole tag set. Leaf rows show
+   the bare subtag -- the namespace is the grouping row above them --
+   and in the media viewer the tags drawn in the canvas background
+   (before the hover window pops in) follow the tree setting too. The
+   switches apply to open lists immediately.
+
+Also: hxmanifest.json dropped its name / technical_name /
+description / license fields (the build never needed them; the name
+and license live in the code headers and README).
 
 Installing (over an existing app folder)
 ----------------------------------------
-IMPORTANT: change 2 lives in PATCHED UPSTREAM FILES
-(ClientGUISearch.py, ClientGUIListBoxesData.py), so the hx-only
-hotfix zip alone is NOT enough this time. Either
+0.7.0 patches new upstream files (the tag-tree hooks, the media
+viewer background tags), so the hotfix zip is NOT enough this time --
+extract the full src zip over your install folder WITH REPLACEMENT:
 
-  a) extract the full source zip (HydrusExtended-{version}-src.zip)
-     over your install folder WITH REPLACEMENT (replaces hydrus/ and
-     hx/; keeps db/ untouched), or
-  b) start from a fresh portable zip and move your db folder into it.
+  1. extract HydrusExtended-{version}-src.zip
+  2. copy the contained hx/ AND hydrus/ folders over
+     <your install>/ WITH REPLACEMENT
 
-The venv, the dependencies and the main database are not touched.
-Your *.ext-service.db files are untouched (no schema change; the
+     Windows (the install from the original README):
+
+         cp -r hx hydrus /c/unirepo/portable/hydrusextended-0.1.0/
+
+The venv, the dependencies, the main database and your
+*.ext-service.db files are not touched (no schema change; the
 KVMeta service stays 0.1.0, TagWiki stays 0.3.0).
-
-If you extract the hotfix zip alone you still get changes 1 and 3
-(they are hx-only) but NOT the search fix.
 
 You can check that the update applied by the window title:
 "Hydrus Extended {version}".

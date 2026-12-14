@@ -24,7 +24,7 @@ and **TagWiki**: e621-style wiki pages for tags.
 2. **Everything new lives in the `hx/` package** — no new "smeared"
    changes inside upstream code.
 3. **Upstream changes are only small hook patches** in `patches/`
-   (15 hook points across 13 files; each calls into `hx.HXHooks.*` and is
+   (20 hook patches across 17 files; each calls into `hx.HXHooks.*` and is
    wrapped so a failure inside the extension can never crash the
    vanilla client).
 4. **Separate database files.** Every ext-service keeps its data in its
@@ -49,6 +49,17 @@ and **TagWiki**: e621-style wiki pages for tags.
 | `0011` | `hydrus/client/gui/lists/ClientGUIListBoxes.py` | "tag wiki…" item for the selected tag in every tag listbox context menu |
 | `0012` | `hydrus/client/gui/ClientGUI.py` | `tags > parents` opens the hx **tag parents tree editor** (falls back to the built-in dialog on any error) |
 | `0013` | `hydrus/client/gui/lists/ClientGUIListBoxes.py` | the right-click "manage parent relations" command on a tag opens the same tree editor |
+| `0014` | `hydrus/client/gui/search/ClientGUISearch.py` | keep valid `hx.kvmeta:` label predicates through the autocomplete funnel (0.6.0 fix) |
+| `0015` | `hydrus/client/gui/lists/ClientGUIListBoxesData.py` | let a label predicate hand out its own search predicates (the other half of the 0.6.0 fix) |
+| `0016` | `hydrus/client/gui/lists/ClientGUIListBoxes.py` | five hooks that let hx lay a tag list out as a **namespace tree** (click-to-toggle, layout after sort/data-change, per-row indent, leaf rows drop the redundant `ns:` prefix) |
+| `0017` | `hydrus/client/gui/metadata/ClientGUIManageTags.py` | the manage-tags dialog's tag list is tree-capable (`manage tags dialog tag list` option) |
+| `0018` | `hydrus/client/gui/canvas/ClientGUICanvasHoverFrames.py` | the media viewer tags hover window is tree-capable (`media viewer tag list` option) |
+| `0019` | `hydrus/client/gui/pages/ClientGUISidebarQuery.py` | the search page's selection-tags sidebar is tree-capable (`search page tag list` option) |
+| `0020` | `hydrus/client/gui/pages/ClientGUISidebarCore.py` | the other pages sidebar's selection-tags list, same option |
+| `0021` | `hydrus/client/gui/canvas/ClientGUICanvas.py` | the tags the media viewer draws in its background before the hover window pops in follow the same tree setting |
+
+(there is no patch for the options dialog — it is an hx dialog opened
+from the `extended` menu, not a page injected into the native one.)
 
 ## The KVMeta service
 
@@ -149,10 +160,12 @@ tag now stays on the view tab so this is immediately visible):
 The relations are read per tag domain — the same tag can have different
 siblings/parents per service — and refresh on every domain switch.
 Everything is one rich-text document, so it all scrolls *inside* the
-view pane. Links: a tag link opens that tag's wiki page, a thumbnail
-opens the file in a new page, "show them all in a new page" opens a
-search page for the tag (same tag domain), and normal http(s) links in
-the body still open in your browser.
+view pane. Links: a tag link opens that tag's wiki page **in the same
+window** (a history entry — see the navigation history bullet below;
+the right-click menu on a link offers a new window, and the default is
+configurable), a thumbnail opens the file in a new page, "show them all
+in a new page" opens a search page for the tag (same tag domain), and
+normal http(s) links in the body still open in your browser.
 
 The markdown itself is rendered by Qt's built-in engine
 (`QTextBrowser.setMarkdown`, GitHub-ish dialect — headings, bold/
@@ -192,11 +205,101 @@ Details:
 - the embed boxes are pre-sized 96×96 and the thumbnails load async —
   the layout never reflows when they arrive (the same reserved-box
   trick as the recent-files row);
-- the **preview** tab shows live tag links but only `[file: …]` chips
-  for embeds (resolving thumbnails there would race the per-keystroke
-  re-render).
+- the **preview** tab renders the same embeds as real thumbnails too
+  (0.7.0): the boxes are reserved first, the lookups and thumbnails
+  load async, and a ref that matches no file collapses into the
+  `[file not found: …]` chip — same pipeline as the view tab, and the
+  browser's preview panel (below) does it too.
 
 ## UI (English, client style)
+
+- **File tag lists as namespace trees** (0.7.0) — the three places
+  hydrus shows the tags of files can each switch between the flat list
+  and a tree grouped by namespace:
+
+  - the **search page** sidebar ("selection tags"),
+  - the **manage tags dialog** (the "tags" box),
+  - the **media viewer** tags hover window.
+
+  The tree follows the TagWiki-browser layout: every namespace is a
+  grouping node (`+` collapsed / `-` expanded, click to toggle), dotted
+  sub-namespaces nest (`ns.subns:bbb` hangs under `ns` → `subns` →
+  `bbb`), unnamespaced tags sit at the root next to the namespace
+  nodes, and a branch shows the sum of its tag counts (where the flat
+  list shows counts at all). **Leaf rows show the bare subtag** — the
+  namespace is the grouping row above them, so `character:jane`
+  renders as `jane` under `character` (the client's own
+  show-namespaces setting keeps working: a hidden prefix was never
+  there to drop). In the media viewer, the tags drawn in the canvas
+  background before the hover window pops in follow the tree setting
+  too, mirroring the hover window exactly. Collapsed branches keep
+  working for everything downstream: a collapsed node answers
+  tag-context queries (autocomplete context tags, copy commands,
+  "select files with tags") with its whole branch, and expanding
+  regenerates the rows from the live counts. **Each place has its own
+  switch** — `extended > options` → `extended` page → *file tag lists*,
+  flat list by default, applied to open lists immediately and
+  remembered between sessions. The native listbox machinery is
+  untouched in flat mode (zero layout changes); the tree is pure
+  presentation — searches, tag editing and the context menus work
+  exactly as in the flat list.
+
+- **The extended options dialog** (0.7.0) — `extended > options` opens
+  a standalone clone of the native options dialog holding every
+  service and framework setting in one place: the same listbook of
+  pages, the same remember-the-last-page behaviour, the same options
+  search box, the same OK-commits-everything flow:
+
+  - **`extended`** — the framework page: the per-place file tag list
+    choices above, and the version blurb;
+  - **`kvmeta`** / **`tagwiki`** — one section per ext-service
+    (version + running state + its dialogs + its settings — the
+    tagwiki section holds the link-navigation default and the
+    browser's page-list presentation). This is the ground work for
+    per-service settings: a service registers a section in
+    `hx/ui/HXSettingsSections.py` (title + panel factory,
+    `module:Class` paths supported) and future settings grow there
+    without touching the options dialog again. No upstream patch is
+    involved — the dialog is pure hx and opens from the `extended`
+    menu.
+
+- **KVMeta copy / paste** (0.7.0) — keys and values travel over the
+  clipboard, selected or in bulk:
+
+  - the manage dialog's **`copy`** takes the selected key + value,
+    **`copy all`** every key the selection agrees on one value for
+    (keys with mixed values across the files are skipped and listed
+    in the confirmation — a copy never silently picks one file's
+    value), and **`paste`** writes the clipboard back onto every
+    selected file (after a confirm that names the counts);
+  - the copy format is small JSON with the exact types
+    (`{ "art.rating": { "type": "integer", "value": 4 } }`) — a
+    lossless round trip for every type including uuid / timestamp /
+    float; paste also accepts hand-written `key: value` lines
+    (`art.source: https://...`, `=` and tab work too) with type
+    inference (integer → float → boolean → timestamp → uuid →
+    string), and reports every line it could not read instead of
+    failing;
+  - the kvmeta browser gained **`copy keys`**: the selected key
+    names, or every key visible under the filter when nothing is
+    selected (bulk).
+
+- **TagWiki embeds in the previews** (0.7.0) — the page dialog's
+  preview tab and the browser's preview panel render `![[...]]` file
+  embeds as real thumbnails now (reserved boxes, async lookups,
+  `[file not found]` chips for dead refs — the same pipeline as the
+  view tab; new shared module `hx/ui/HXTagWikiEmbeds.py`). In the
+  browser preview, tag links open the page dialog and clicking an
+  embed opens the file.
+
+- **TagWiki navigation history** (0.7.0) — the page viewer keeps a
+  browser-style history: **`← back` / `forward →`** walk the pages
+  you opened in this window (each entry remembers the tag *and* the
+  tag domain). A click on a `[[tag]]` link navigates **in the same
+  window** by default (view and preview alike); the right-click menu
+  on a link always offers *open here* / *open in a new window*, and
+  the default itself is a setting (options → `tagwiki` → *tag links
+  in the page viewer*).
 
 - **tags > parents** — the **tag parents editor** replaces the
   built-in dialog (right-click *manage parent relations* on any tag
@@ -260,7 +363,8 @@ Details:
 - `extended → tagwiki browser`: all pages for one tag domain (or all
   domains at once), filterable, with a rendered preview pane, page
   creation / opening / multi-delete, JSON export/import and orphaned
-  page cleanup;
+  page cleanup; the page list shows flat or as a **namespace tree**
+  (radio box, choice remembered — dotted sub-namespaces nest);
 - `extended → kvmeta icon rules`: edit the rules that draw icons on
   thumbnails for matching kvmeta values. A rule is a match (the same
   grammar as an inclusive `hx.kvmeta:` search predicate, minus the
@@ -377,11 +481,81 @@ python tools/kvmeta_cli.py --db-dir db purge-orphans   # cleans entries for hash
   survive in sessions and favourite searches. Inside the client API
   they ride along with system predicates (`search everything`
   permission rules apply).
+- Namespace-tree tag lists (0.7.0) are pure presentation, with two
+  soft edges: keyboard navigation can land on (and select) a grouping
+  row — it simply owns no tags, so tag actions ignore it — and the
+  manage-tags autocomplete context narrows to the *visible* tags
+  (a collapsed branch answers copy / context queries as a whole, but
+  the "already on the file" filter of the add-tag box only sees
+  expanded rows). An unnamespaced tag that is itself a namespace
+  (`ns` and `ns:x` both existing) keeps its children always visible —
+  its own row is a real, selectable tag row.
 - The gui code follows the upstream dialog idioms and is covered by
   byte-compilation, API review and unit tests, but was first exercised
   for real in one setup only — report anything odd.
 
 ## Version history
+
+- **0.7.0** — the tree features, the extended options dialog, and the
+  wiki viewer grown up. **(1) The TagWiki browser's page list can be a
+  tree grouped by namespace** now: a radio box above the list flips
+  between the flat list (unchanged) and a tree where every namespace is
+  a grouping node, dotted sub-namespaces nest (`ns.subns:bbb` hangs
+  under `ns` → `subns` → `bbb`), and unnamespaced tags sit at the root.
+  Siblings sort case-insensitively with grouping nodes and leaves
+  interleaved; the top level starts expanded, deeper levels collapsed;
+  the filter prunes whole branches; a leaf still shows title /
+  last-modified and opens its page (a tag with pages on several tag
+  domains carries all of them on one leaf — select it to preview/open
+  the first, delete to remove them all). Leaves show the bare subtag —
+  the namespace is the node above. The choice is remembered
+  between sessions (`tagwiki_list_mode_v1` ui setting; new pure module
+  `hx/ui/HXTagTree.py` builds the layout). **(2) The file tag lists can
+  be trees too** — the search page sidebar, the manage tags dialog and
+  the media viewer tags hover each switch between the flat list and the
+  same namespace tree (grouping nodes `+`/`-` click to expand/collapse,
+  dotted sub-namespaces nest, branches sum their counts, **leaf rows
+  drop the redundant `ns:` prefix** — the namespace is the grouping row
+  above — and the media viewer's background copy of the list, drawn in
+  the canvas before the hover window pops in, follows the tree too, a
+  collapsed branch still answers copy / autocomplete-context queries with its
+  whole tag set). The switches live in the **extended options dialog**
+  (one choice per place, flat by default, applied to open lists
+  immediately); new module `hx/ui/HXTagListTrees.py`, five thin hooks
+  in `ClientGUIListBoxes.py` + one attach hook per construction site
+  + one background-drawing hook in `ClientGUICanvas.py`
+  (patches 0016–0021). **(3) `extended > options`** opens a standalone
+  clone of the native options dialog with every service and framework
+  setting in one place: the `extended` framework page (the tag list
+  choices) plus one section per registered ext-service (`kvmeta`,
+  `tagwiki`) — the service-section registry
+  (`hx/ui/HXSettingsSections.py`, pure + lazily resolved factories) is
+  the ground work for future per-service settings; no upstream patch is
+  involved, the dialog is pure hx. **(4) KVMeta keys and values copy
+  and paste** — `copy` / `copy all` / `paste` in the manage dialog
+  (selected or bulk; mixed-value keys are skipped and reported, never
+  silently picked) and `copy keys` in the browser (selected, or all
+  visible under the filter); the copy format is typed JSON, paste also
+  reads hand-written `key: value` lines with type inference (new
+  `hx/services/kvmeta/KVClipboard.py`). **(5) TagWiki previews render
+  file embeds** — the page dialog's preview tab and the browser's
+  preview panel resolve `![[...]]` tokens and load their thumbnails
+  exactly like the view tab (reserved boxes, async lookups,
+  `[file not found]` chips; shared `hx/ui/HXTagWikiEmbeds.py`; the
+  browser preview's tag links open the page dialog, embeds open the
+  file; the browser dialog's pane minimums shrank so the preview can
+  never push the window past the screen — the dialog itself no longer
+  grows scrollbars on small displays). **(6) The TagWiki viewer
+  navigates in place** — a `[[tag]]` link click opens the page in
+  the same window and records a history
+  entry (`← back` / `forward →`, entries remember tag + tag domain),
+  the right-click menu on a link offers *open here* / *open in a new
+  window*, and the click default itself is a setting (options →
+  `tagwiki` → *tag links in the page viewer*; `hx/ui/HXTagWikiLinkNav.py`).
+  **(7) `hxmanifest.json` is trimmed** to the fields the build really
+  reads: version, upstream, services (name / technical_name /
+  description / license are gone — the name lives in `hx.HX_NAME`, the
+  license in the per-file headers and the README).
 
 - **0.6.0** — three user-facing changes. **(1) TagWiki embeds use
   wiki-style brackets now**: `![[id:123]]`, `![[sha256:<hex>]]` and
@@ -455,9 +629,8 @@ python tools/kvmeta_cli.py --db-dir db purge-orphans   # cleans entries for hash
   overlay of 0.5.0 covers the at-a-glance case);
 - automatic orphan cleanup on the `notify_new_physical_file_deletes`
   event;
-- TagWiki: auto-link `[[tag]]` mentions to other wiki pages, a wiki
-  page in the media viewer, bulk import from e621 wiki dumps, tag
-  counts next to the relation links;
+- TagWiki: a wiki page in the media viewer, bulk import from e621 wiki
+  dumps, tag counts next to the relation links;
 - more ext-services on top of the framework.
 
 ## License
