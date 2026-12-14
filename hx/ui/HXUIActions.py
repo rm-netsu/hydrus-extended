@@ -21,6 +21,7 @@ from hydrus.client.gui import QtPorting as QP
 from hx import HX_VERSION
 from hx import HXBootstrap
 from hx.ui import HXTexts
+from hx.ui import HXUISettings
 
 
 def _GetManager():
@@ -82,6 +83,7 @@ def BuildMenubarMenu( frame ) -> None:
 
     ClientGUIMenus.AppendMenuItem( menu, 'tagwiki browser', 'Browse and maintain the tag wiki -- one markdown page per tag, per local tag domain.', LaunchTagWikiBrowser, frame )
     ClientGUIMenus.AppendMenuItem( menu, 'kvmeta browser', 'Browse, maintain, export and import all KVMeta keys and values.', LaunchKVMetaBrowser, frame )
+    ClientGUIMenus.AppendMenuItem( menu, 'kvmeta icon rules', 'Edit the rules that draw icons on thumbnails for matching kvmeta values.', LaunchManageKVMetaIcons, frame )
     ClientGUIMenus.AppendMenuItem( menu, 'extended services', 'Review the installed ext-services and their versions.', LaunchServicesDialog, frame )
 
     ClientGUIMenus.AppendSeparator( menu )
@@ -126,49 +128,6 @@ def _ShowFirstRunDisclaimerIfNeeded( frame ) -> None:
 
 
 # --- dialogs ---
-
-# what hydrus' NewOptions.GetFrameLocation hands back for an unknown frame
-# key (and what SaveTLWSizeAndPosition then writes back if the dialog was
-# resized): 'remember nothing'
-_FRAME_LOCATION_FALLBACK = ( False, False, None, None, ( -1, -1 ), 'topleft', False, False )
-
-_frame_locations_seeded = set()
-
-
-def _EnsureFrameLocationRegistered( frame_key: str ) -> None:
-
-    """Give an hx dialog key a frame location in new_options.
-
-    Upstream only registers its own frame keys: every unknown key makes
-    hydrus print 'Could not find ... in the frame locations options!'
-    when the dialog is built. All hx dialogs funnel through
-    _LaunchNullipotentDialog, so seed a sane default here -- once per key
-    and session, and only while the entry is missing or is still the
-    untouched 'remember nothing' fallback.
-    """
-
-    try:
-
-        if frame_key in _frame_locations_seeded:
-
-            return
-
-        new_options = CG.client_controller.new_options
-
-        for ( key, frame_location ) in new_options.GetFrameLocations():
-
-            if key == frame_key and frame_location != _FRAME_LOCATION_FALLBACK:
-
-                return
-
-        # remember size, remember position, last size, last position, default gravity, default position, maximised, fullscreen
-        new_options.SetFrameLocation( frame_key, True, True, None, None, ( -1, -1 ), 'topleft', False, False )
-
-        _frame_locations_seeded.add( frame_key )
-
-    except Exception:
-
-        pass # frame-location bookkeeping must never break a dialog
 
 
 def _LaunchNullipotentDialog( win, title: str, frame_key: str, panel_factory ):
@@ -236,6 +195,31 @@ def LaunchKVMetaBrowser( win ) -> None:
         return HXDialogKVMetaBrowser.KVMetaBrowserPanel( dlg, kvmeta )
 
     _LaunchNullipotentDialog( win, 'kvmeta browser', 'hx_kvmeta_browser_dialog', factory )
+
+
+def LaunchManageKVMetaIcons( win ) -> None:
+
+    """Menubar 'kvmeta icon rules': edit the thumbnail icon rules."""
+
+    manager = _GetManager()
+
+    if manager is None:
+
+        ClientGUIDialogsMessage.ShowWarning( win, 'Hydrus Extended is not running (the manager did not start this session). See the log for details.' )
+
+        return
+
+    from hx.ui import HXDialogManageKVMetaIcons
+
+    HXUISettings.EnsureFrameLocationRegistered( 'hx_kvmeta_icons_dialog' )
+
+    with ClientGUITopLevelWindowsPanels.DialogManage( win, 'manage kvmeta icon rules', frame_key = 'hx_kvmeta_icons_dialog' ) as dlg:
+
+        panel = HXDialogManageKVMetaIcons.ManageKVMetaIconsPanel( dlg )
+
+        dlg.SetPanel( panel )
+
+        dlg.exec()
 
 
 def LaunchTagWikiBrowser( win ) -> None:

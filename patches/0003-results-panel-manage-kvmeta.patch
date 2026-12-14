@@ -1,8 +1,8 @@
-# Hydrus Extended -- kvmeta entry in the thumbnail panel manage menu
+# Hydrus Extended -- kvmeta in the thumbnail panel: manage menu + icon rules row
 #
 # Part of the thin-fork patch layer over upstream hydrus (v698).
 # Applies to: hydrus/client/gui/pages/ClientGUIMediaResultsPanelThumbnails.py
-# Purpose: "manage -> key-value metadata (KVMeta)" for the current selection
+# Purpose: "manage -> key-value metadata (KVMeta)" for the current selection, plus the kvmeta icon-rule overlay row under the thumbnail rating rows
 #
 # This patch only adds a guarded hook into `hx` (Hydrus Extended). All
 # logic lives in the hx/ package; every hook is wrapped so a failure
@@ -31,3 +31,25 @@
                  
              
              regen_menu = ClientGUIMenus.GenerateMenu( manage_menu )
+@@ -2228,16 +2233,21 @@
+                 ClientGUIRatings.DrawIncDec( painter, incdec_rating_current_x, incdec_rating_current_y, service_key, rating_state, rating, incdec_size, QC.QSize( ICON_PAD, ICON_MARGIN ) )
+                 
+                 incdec_rating_current_x += incdec_size.width() + ICON_MARGIN
+                 
+             
+             current_top_right_y += rect_height
+             
+         
++        # added by Hydrus Extended -- kvmeta icon rules row, below the rating rows
++        import hx
++        
++        current_top_right_y = hx.HXHooks.DrawThumbnailKVMetaIcons( painter, media, width, thumbnail_border, current_top_right_y, THUMBNAIL_RATING_ICON_SET_SIZE, draw_thumbnail_rating_background, qss_window_colour )
++        
+         # icons
+         
+         icons_to_draw = []
+         
+         if locations_manager.IsDownloading():
+             
+             icons_to_draw.append( CC.global_pixmaps().downloading )
+             

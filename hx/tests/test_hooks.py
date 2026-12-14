@@ -566,3 +566,77 @@ class TestKVMetaSearchHooks( unittest.TestCase ):
         with mock.patch.object( HXBootstrap, 'GetKVMeta', return_value = None ):
 
             self.assertEqual( HXHooks.GetKVMetaFileSystemPredicates(), [] )
+
+
+class TestThumbnailIconHook( unittest.TestCase ):
+    """The thumbnail paint hook (patch 0003): forwards all eight
+    arguments to HXKVMetaIcons.DrawThumbnailIcons and adopts its return
+    value -- wrong arity or a bad return silently kills the icon row on
+    every repaint."""
+
+    def _RunWithIconStub( self, draw_func, *hook_args ):
+
+        kvmeta_icons = types.ModuleType( 'HXKVMetaIcons' )
+        kvmeta_icons.DrawThumbnailIcons = draw_func
+
+        ui_stub = types.ModuleType( 'hx.ui' )
+        ui_stub.HXKVMetaIcons = kvmeta_icons
+
+        output = io.StringIO()
+
+        with (
+            mock.patch.dict( sys.modules, { 'hx.ui' : ui_stub } ),
+            contextlib.redirect_stdout( output )
+        ):
+
+            result = HXHooks.DrawThumbnailKVMetaIcons( *hook_args )
+
+        return ( result, output.getvalue() )
+
+
+    def test_forwards_every_argument_and_adopts_the_new_y( self ):
+
+        painter = object()
+        media = object()
+        recorded = {}
+
+        def draw( p, m, width, thumbnail_border, current_y, icon_size, draw_background, background_colour ):
+
+            recorded[ 'args' ] = ( p, m, width, thumbnail_border, current_y, icon_size, draw_background, background_colour )
+
+            return current_y + 22
+
+        result = self._RunWithIconStub( draw, painter, media, 300, 2, 40, 16, True, 'colour' )
+
+        self.assertEqual( result, ( 62, '' ) )
+        self.assertEqual( recorded[ 'args' ], ( painter, media, 300, 2, 40, 16, True, 'colour' ) )
+
+
+    def test_error_inside_icons_is_swallowed( self ):
+
+        def draw( *args ):
+
+            raise RuntimeError( 'exploded' )
+
+        result, output = self._RunWithIconStub( draw, object(), object(), 300, 2, 40, 16, True, None )
+
+        self.assertEqual( result, 40 )
+
+        self.assertIn( 'Hydrus Extended: error in thumbnail kvmeta icons', output )
+
+
+    def test_non_int_or_backward_return_falls_back_to_current_y( self ):
+
+        for bad_return in ( None, '20', 40 - 5 ):
+
+            def draw( *args, _r = bad_return ):
+
+                return _r
+
+            result, output = self._RunWithIconStub( draw, object(), object(), 300, 2, 40, 16, True, None )
+
+            self.assertEqual( result, 40, f'a {bad_return!r} return must never move the row back up' )
+
+            # a bad return is a soft fallback, not an error
+
+            self.assertEqual( output, '' )

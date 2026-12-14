@@ -24,7 +24,7 @@ Everything under `hx` intentionally imports nothing heavy at module scope:
 """
 
 HX_NAME = 'Hydrus Extended'
-HX_VERSION = '0.4.0'
+HX_VERSION = '0.5.0'
 
 # filled in by build.py at assemble time (kept as a normal module so a
 # source checkout of the fork still works without a build step)

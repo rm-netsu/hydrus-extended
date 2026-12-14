@@ -97,7 +97,9 @@ class TestUISources( unittest.TestCase ):
                 'a dialog was opened outside _LaunchNullipotentDialog (no frame-location seeding)'
             )
 
-        # every '_dialog' frame key literal must reach the funnel
+        # every '_dialog' frame key literal must reach the funnel -- or be
+        # seeded directly through HXUISettings (manage dialogs open their
+        # own DialogManage instead of the nullipotent funnel)
 
         for match in re.finditer( r"'(hx_[a-z_]+_dialog)'", source ):
 
@@ -108,8 +110,13 @@ class TestUISources( unittest.TestCase ):
             self.assertTrue( owners, f"frame key '{frame_key}' not found in any function" )
 
             self.assertTrue(
-                any( ( '_LaunchNullipotentDialog' in b ) or ( 'ShowTextDialog' in b ) for b in owners ),
-                f"frame key '{frame_key}' does not reach _LaunchNullipotentDialog"
+                any(
+                    ( '_LaunchNullipotentDialog' in b )
+                    or ( 'ShowTextDialog' in b )
+                    or ( f"HXUISettings.EnsureFrameLocationRegistered( '{frame_key}' )" in b )
+                    for b in owners
+                ),
+                f"frame key '{frame_key}' does not reach _LaunchNullipotentDialog or HXUISettings.EnsureFrameLocationRegistered"
             )
 
 

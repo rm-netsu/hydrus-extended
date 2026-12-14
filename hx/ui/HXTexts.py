@@ -40,6 +40,9 @@ A thin fork layer (portable patch set) adding ext-services to hydrus.
 {GetUpstreamVersionString()}
 Ext-services installed: kvmeta 0.1.0 (key-value metadata), tagwiki 0.3.0 (per-tag wiki pages)
 
+Also included: the tag parents tree editor, kvmeta icon rules on
+thumbnails (extended -> kvmeta icon rules).
+
 Service databases live next to client.db:
     hx.ext-service.db      framework registry and flags
     kvmeta.ext-service.db  key-value metadata storage

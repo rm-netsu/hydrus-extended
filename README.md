@@ -248,6 +248,15 @@ Details:
   domains at once), filterable, with a rendered preview pane, page
   creation / opening / multi-delete, JSON export/import and orphaned
   page cleanup;
+- `extended → kvmeta icon rules`: edit the rules that draw icons on
+  thumbnails for matching kvmeta values. A rule is a match (the same
+  grammar as an inclusive `hx.kvmeta:` search predicate, minus the
+  prefix — `meta.flag`, `source.quality>=8`, `-meta.flag`) plus an svg
+  icon (a set of stock shapes or your own svg). All matching rules are
+  drawn as one row in each thumbnail's top-right overlay, under the
+  rating rows; the dialog has live match validation, a 16/24/32 px live
+  icon preview and up/down ordering. Rules live in the framework db,
+  so they follow the portable install;
 - `extended → extended services`: overview of installed services and
   their versions;
 - `extended → about / disclaimer`.
@@ -361,6 +370,13 @@ python tools/kvmeta_cli.py --db-dir db purge-orphans   # cleans entries for hash
 
 ## Version history
 
+- **0.5.0** — **kvmeta icon rules on thumbnails**: a new `extended →
+  kvmeta icon rules` dialog manages ordered rules of *kvmeta match +
+  svg icon* (stock shapes or custom svg, live match validation and a
+  live icon preview); every thumbnail whose stored value matches a
+  rule draws that icon in a new top-right overlay row under the rating
+  rows. New UI persistence module (`HXUISettings`): dialog frame
+  locations and splitter sizes are remembered between sessions.
 - **0.4.0** — the built-in two-column "manage tag parents" dialog is
   replaced by a **tree editor** for parent-child tag relations: the DAG
   is laid out as a tree (one node per tag, a branch node per unique
@@ -396,7 +412,8 @@ python tools/kvmeta_cli.py --db-dir db purge-orphans   # cleans entries for hash
 
 ## Roadmap (ideas)
 
-- a KVMeta value column / overlay in the file browser;
+- a KVMeta value column in the file browser list (the thumbnail icon
+  overlay of 0.5.0 covers the at-a-glance case);
 - automatic orphan cleanup on the `notify_new_physical_file_deletes`
   event;
 - TagWiki: auto-link `[[tag]]` mentions to other wiki pages, a wiki

@@ -352,3 +352,25 @@ def GetKVMetaFileSystemPredicates() -> list:
         return predicates
 
     return _SafeCall( 'kvmeta autocomplete suggestions', work ) or []
+
+
+def DrawThumbnailKVMetaIcons( painter, media, width, thumbnail_border, current_y, icon_size, draw_background, background_colour ) -> int:
+    """Patch hook (ClientGUIMediaResultsPanelThumbnails, after the rating
+    rows): draw the matched kvmeta icon-rule row in the top-right corner
+    and return the y the next overlay row should start at. Any failure
+    inside the extension leaves `current_y` (and the thumbnail) alone.
+    """
+
+    def work():
+
+        from hx.ui import HXKVMetaIcons
+
+        return HXKVMetaIcons.DrawThumbnailIcons( painter, media, width, thumbnail_border, current_y, icon_size, draw_background, background_colour )
+
+    result = _SafeCall( 'thumbnail kvmeta icons', work )
+
+    if isinstance( result, int ) and result >= current_y:
+
+        return result
+
+    return current_y
