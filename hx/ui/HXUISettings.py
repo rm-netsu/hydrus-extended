@@ -1,6 +1,6 @@
 # Hydrus Extended — WTFPL
 
-"""Persistence of UI element sizes and small UI state.
+"""Persistence of UI state: settings, sizes and small layout memories.
 
 Two storage layers:
 
@@ -9,26 +9,180 @@ Two storage layers:
   position' entry for an hx dialog key once per session so
   `DialogThatResizes` never prints 'Could not find ... in the frame
   locations options!' and always remembers the size the user leaves;
-* everything else (view modes, splitter sizes, column widths, last
-  tabs) is one JSON blob under the `ui_settings_v1` global flag in the
-  hx framework db. Reads are sync and cheap; writes happen when a
-  dialog closes, never per keystroke.
+
+* every other setting (view modes, splitter sizes, column widths, last
+  tabs, collapsed tree branches) lives in the framework db's
+  ``hx_ui_settings`` table, one row per key (0.8.0 -- 0.7.0 kept one
+  JSON blob and rewrote it whole on every change). Reads go through an
+  in-process cache (a sync db read only on the first miss); writes
+  update the cache immediately and queue one tiny asynchronous
+  upsert per changed keys -- the single db worker thread serialises
+  them, so nothing is lost, and `FlushUISettings` at shutdown pushes
+  anything still pending out synchronously.
+
+Without a manager (unit tests, the CLI) everything falls back to an
+in-memory store: reads answer defaults, writes stay in the process.
 
 Every call is guarded: a storage problem must never break a dialog.
 """
 
+import json
 import traceback
 
 from hx import HXBootstrap
 
-UI_SETTINGS_FLAG = 'ui_settings_v1'
+UI_SETTINGS_FLAG = 'ui_settings_v1' # the 0.7.0 blob, migrated away on boot
 
 # what hydrus' NewOptions.GetFrameLocation hands back for an unknown
 # frame key (and what SaveTLWSizeAndPosition then writes back if the
 # dialog was resized): 'remember nothing'
+
 _FRAME_LOCATION_FALLBACK = ( False, False, None, None, ( -1, -1 ), 'topleft', False, False )
 
 _frame_locations_seeded = set()
+
+# --- the cached row store ---
+
+_MISSING = object()
+
+# key -> decoded value (the cache), key -> value (the no-manager
+# in-memory fallback store)
+
+_cache: dict = {}
+_memory_store: dict = {}
+
+
+def _GetManager():
+
+    try:
+
+        return HXBootstrap.GetManager()
+
+    except Exception:
+
+        return None
+
+
+def GetUISetting( key: str, default = None ):
+    """One named setting (any JSON type)."""
+
+    try:
+
+        if key in _cache:
+
+            value = _cache[ key ]
+
+        else:
+
+            manager = _GetManager()
+
+            raw = None
+
+            if manager is not None:
+
+                raw = manager.ReadUISetting( key )
+
+            elif key in _memory_store:
+
+                raw = _memory_store[ key ]
+
+            if raw is None:
+
+                return default
+
+            value = json.loads( raw ) if isinstance( raw, str ) else raw
+
+            _cache[ key ] = value
+
+        return default if value is None else value
+
+    except Exception:
+
+        traceback.print_exc()
+
+        return default
+
+
+def SetUISetting( key: str, value ) -> None:
+    """Set one named setting (cached now, on disk asynchronously)."""
+
+    UpdateUISettings( { key : value } )
+
+
+def UpdateUISettings( updates: dict ) -> None:
+    """Set several named settings in one write job."""
+
+    if not updates:
+
+        return
+
+    try:
+
+        key_to_json = {}
+
+        for ( key, value ) in updates.items():
+
+            key_to_json[ key ] = json.dumps( value )
+
+            _cache[ key ] = value
+
+        manager = _GetManager()
+
+        if manager is not None:
+
+            manager.WriteUISettings( key_to_json )
+
+        else:
+
+            _memory_store.update( key_to_json )
+
+    except Exception:
+
+        traceback.print_exc()
+
+
+def FlushUISettings() -> None:
+    """Push anything still pending to disk synchronously.
+
+    The manager calls this at shutdown. Because every UpdateUISettings
+    already queued its own write job, this is belt-and-braces -- but a
+    queued-job failure must not eat a setting, so the cache is re-read
+    and re-submitted once, blocking.
+    """
+
+    try:
+
+        if not _cache:
+
+            return
+
+        manager = _GetManager()
+
+        if manager is None:
+
+            return
+
+        key_to_json = {
+            key : json.dumps( value )
+            for ( key, value ) in _cache.items()
+        }
+
+        manager.WriteUISettingsSync( key_to_json )
+
+    except Exception:
+
+        traceback.print_exc()
+
+
+def ResetForTests() -> None:
+    """Empty the cache and the memory fallback store (tests use this)."""
+
+    _cache.clear()
+
+    _memory_store.clear()
+
+
+# --- frame locations (dialog geometry, unchanged since 0.5.x) ---
 
 
 def EnsureFrameLocationRegistered( frame_key: str ) -> None:
@@ -68,86 +222,7 @@ def EnsureFrameLocationRegistered( frame_key: str ) -> None:
         pass # frame-location bookkeeping must never break a dialog
 
 
-def _ReadAll() -> dict:
-    """The whole settings dict from the framework db."""
-
-    try:
-
-        manager = HXBootstrap.GetManager()
-
-        if manager is None:
-
-            return {}
-
-        import json
-
-        raw = manager.ReadGlobalFlag( UI_SETTINGS_FLAG )
-
-        if raw is None:
-
-            return {}
-
-        data = json.loads( raw )
-
-        return data if isinstance( data, dict ) else {}
-
-    except Exception:
-
-        traceback.print_exc()
-
-        return {}
-
-
-def _WriteAll( data: dict ) -> None:
-    """Store the whole settings dict (called when a dialog closes)."""
-
-    try:
-
-        manager = HXBootstrap.GetManager()
-
-        if manager is None:
-
-            return
-
-        import json
-
-        manager.WriteGlobalFlag( UI_SETTINGS_FLAG, json.dumps( data ) )
-
-    except Exception:
-
-        traceback.print_exc()
-
-
-def GetUISetting( key: str, default = None ):
-    """One named setting (any JSON type)."""
-
-    data = _ReadAll()
-
-    return data.get( key, default )
-
-
-def SetUISetting( key: str, value ) -> None:
-    """Set one named setting; the whole blob is rewritten."""
-
-    data = _ReadAll()
-
-    data[ key ] = value
-
-    _WriteAll( data )
-
-
-def UpdateUISettings( updates: dict ) -> None:
-    """Set several named settings in one write (dialog close time)."""
-
-    if not updates:
-
-        return
-
-    data = _ReadAll()
-
-    data.update( updates )
-
-    _WriteAll( data )
+# --- splitter sizes (QSplitter) ---
 
 
 def GetSplitterSizes( key: str, count: int, default: list | None = None ) -> list | None:
@@ -200,6 +275,51 @@ def SaveSplitter( splitter, key: str, updates: dict ) -> None:
         if len( sizes ) >= 2 and all( s >= 8 for s in sizes ):
 
             updates[ key ] = sizes
+
+    except Exception:
+
+        pass
+
+
+# --- column widths (QTreeWidget / QTableWidget, 0.8.0) ---
+
+
+def RestoreColumnWidths( view, key: str, minimum_width: int = 24 ) -> None:
+    """Push stored column widths into a QHeaderView-equipped view."""
+
+    try:
+
+        widths = GetUISetting( key )
+
+        if not isinstance( widths, list ):
+
+            return
+
+        header = view.header()
+
+        for ( column, width ) in enumerate( widths ):
+
+            if isinstance( width, ( int, float ) ) and column < header.count():
+
+                header.resizeSection( column, max( minimum_width, int( width ) ) )
+
+    except Exception:
+
+        pass
+
+
+def SaveColumnWidths( view, key: str, updates: dict ) -> None:
+    """Read a view's current column widths into an updates dict."""
+
+    try:
+
+        header = view.header()
+
+        widths = [ int( header.sectionSize( column ) ) for column in range( header.count() ) ]
+
+        if widths and all( w > 0 for w in widths ):
+
+            updates[ key ] = widths
 
     except Exception:
 

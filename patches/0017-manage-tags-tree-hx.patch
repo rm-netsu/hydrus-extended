@@ -3,7 +3,7 @@
 # Part of the thin-fork patch layer over upstream hydrus (v698).
 # Applies to: hydrus/client/gui/metadata/ClientGUIManageTags.py
 # Purpose: give the dialog's 'tags' listbox its namespace-tree controller
-# (options dialog, 'extended' page: 'manage tags dialog tag list' --
+# (options dialog, 'tag presentation' page: 'manage tags dialog tag list' --
 # flat list by default, the tree groups tags by namespace).
 #
 # This patch only adds a guarded hook into `hx` (Hydrus Extended). All
@@ -21,7 +21,7 @@
              self._tags_box = ClientGUIListBoxes.ListBoxTagsMediaTagsDialog( self._tags_box_sorter, self._tag_presentation_location, self.EnterTagsFromListActivation, self.RemoveTagsFromListDelete )
              
 +            # added by Hydrus Extended -- this tag list can be a namespace tree
-+            # (options dialog, 'extended' page: 'manage tags dialog tag list')
++            # (options dialog, 'tag presentation' page: 'manage tags dialog tag list')
 +            import hx
 +            
 +            hx.HXHooks.SetTagsListBoxTreeLocation( self._tags_box, 'manage_tags' )

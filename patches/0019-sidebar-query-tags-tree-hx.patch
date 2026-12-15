@@ -3,7 +3,7 @@
 # Part of the thin-fork patch layer over upstream hydrus (v698).
 # Applies to: hydrus/client/gui/pages/ClientGUISidebarQuery.py
 # Purpose: give the search page's 'selection tags' sidebar listbox its
-# namespace-tree controller (options dialog, 'extended' page:
+# namespace-tree controller (options dialog, 'tag presentation' page:
 # 'search page tag list' -- flat list by default).
 #
 # This patch only adds a guarded hook into `hx` (Hydrus Extended). All
@@ -21,7 +21,7 @@
          self._current_selection_tags_list = ClientGUISidebarCore.ListBoxTagsMediaSidebar( self._current_selection_tags_box, self._page_manager, self._page_key, tag_display_type = tag_display_type, tag_autocomplete = self._tag_autocomplete )
          
 +        # added by Hydrus Extended -- this tag list can be a namespace tree
-+        # (options dialog, 'extended' page: 'search page tag list')
++        # (options dialog, 'tag presentation' page: 'search page tag list')
 +        import hx
 +        
 +        hx.HXHooks.SetTagsListBoxTreeLocation( self._current_selection_tags_list, 'search_page' )

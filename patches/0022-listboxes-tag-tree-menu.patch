@@ -1,0 +1,38 @@
+# Hydrus Extended -- tag-tree expand/collapse commands in tag context menus
+#
+# Part of the thin-fork patch layer over upstream hydrus (v698).
+# Applies to: hydrus/client/gui/lists/ClientGUIListBoxes.py
+# Purpose: 'expand all namespaces' / 'collapse all namespaces' in every
+# tag listbox context menu while that list is a namespace tree (a
+# no-op for every flat list, and for tree lists with no grouping rows).
+# The remembered per-namespace collapse state and the tree layout
+# itself live in hx/ui/HXTagListTrees.py.
+#
+# This patch only adds a guarded hook into `hx` (Hydrus Extended). All
+# logic lives in the hx/ package; every hook is wrapped so a failure
+# inside the extension can never break the vanilla client.
+--- a/hydrus/client/gui/lists/ClientGUIListBoxes.py
++++ b/hydrus/client/gui/lists/ClientGUIListBoxes.py
+@@ -4373,16 +4373,22 @@
+                     
+                     ClientGUIMenus.AppendMenuItem( service_submenu, f'delete all {HydrusText.ConvertManyStringsToNiceInsertableHumanSummarySingleLine(selected_actual_tags,noun)}{HC.UNICODE_ELLIPSIS}', 'Delete every instance of this tag from the repository.', ClientGUIModalClientsideServiceActions.OpenPurgeTagsWindow, self, service_key, selected_actual_tags )
+                     
+                     ClientGUIMenus.AppendMenu( menu, service_submenu, 'admin: ' + tag_repo.GetName() )
+                     
+                 
+             
+         
++        # added by Hydrus Extended -- namespace-tree lists: expand-all /
++        # collapse-all commands (no-op for every flat list)
++        import hx
++        
++        hx.HXHooks.AddTagTreeMenuItems( self, menu )
++        
+         CGC.core().PopupMenu( self, menu )
+         
+     
+     def get_htl_background( self ):
+         
+         return self._qss_colours[ CC.COLOUR_TAGS_BOX ]
+         
+     

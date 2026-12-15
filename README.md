@@ -24,7 +24,7 @@ and **TagWiki**: e621-style wiki pages for tags.
 2. **Everything new lives in the `hx/` package** — no new "smeared"
    changes inside upstream code.
 3. **Upstream changes are only small hook patches** in `patches/`
-   (20 hook patches across 17 files; each calls into `hx.HXHooks.*` and is
+   (22 hook patches across 17 files; each calls into `hx.HXHooks.*` and is
    wrapped so a failure inside the extension can never crash the
    vanilla client).
 4. **Separate database files.** Every ext-service keeps its data in its
@@ -51,20 +51,54 @@ and **TagWiki**: e621-style wiki pages for tags.
 | `0013` | `hydrus/client/gui/lists/ClientGUIListBoxes.py` | the right-click "manage parent relations" command on a tag opens the same tree editor |
 | `0014` | `hydrus/client/gui/search/ClientGUISearch.py` | keep valid `hx.kvmeta:` label predicates through the autocomplete funnel (0.6.0 fix) |
 | `0015` | `hydrus/client/gui/lists/ClientGUIListBoxesData.py` | let a label predicate hand out its own search predicates (the other half of the 0.6.0 fix) |
-| `0016` | `hydrus/client/gui/lists/ClientGUIListBoxes.py` | five hooks that let hx lay a tag list out as a **namespace tree** (click-to-toggle, layout after sort/data-change, per-row indent, leaf rows drop the redundant `ns:` prefix) |
+| `0016` | `hydrus/client/gui/lists/ClientGUIListBoxes.py` | six hooks that let hx lay a tag list out as a **namespace tree** (click-to-toggle, layout after sort/data-change, per-row indent, leaf rows drop the redundant `ns:` prefix, `GetNumTerms` counts real tags so the manage-tags tab counter stays right) |
 | `0017` | `hydrus/client/gui/metadata/ClientGUIManageTags.py` | the manage-tags dialog's tag list is tree-capable (`manage tags dialog tag list` option) |
 | `0018` | `hydrus/client/gui/canvas/ClientGUICanvasHoverFrames.py` | the media viewer tags hover window is tree-capable (`media viewer tag list` option) |
 | `0019` | `hydrus/client/gui/pages/ClientGUISidebarQuery.py` | the search page's selection-tags sidebar is tree-capable (`search page tag list` option) |
 | `0020` | `hydrus/client/gui/pages/ClientGUISidebarCore.py` | the other pages sidebar's selection-tags list, same option |
 | `0021` | `hydrus/client/gui/canvas/ClientGUICanvas.py` | the tags the media viewer draws in its background before the hover window pops in follow the same tree setting |
+| `0022` | `hydrus/client/gui/lists/ClientGUIListBoxes.py` | *expand all / collapse all namespaces* in every tag listbox context menu (tree mode only) |
 
 (there is no patch for the options dialog — it is an hx dialog opened
 from the `extended` menu, not a page injected into the native one.)
 
-## The KVMeta service
+## The KVMeta service (0.2.0)
 
 Stores "hierarchical key → typed value" pairs for files (identified by
-their 32-byte sha256 hash). Database: `db/kvmeta.ext-service.db`.
+their 32-byte sha256 hash). Database: `db/kvmeta.ext-service.db`,
+schema v2.
+
+### Storage and indexing (0.8.0)
+
+Schema v2 rebuilds the entries table **WITHOUT ROWID** (the rows live in
+the `(hash, key_id)` primary-key btree itself — one btree less, no rowid
+indirection) and replaces the plain `(key_id)` index with the covering
+`(key_id, hash)` — key-first lookups answer straight out of the index,
+ordered by hash, no sort step. Key cleanup after removes probes only the
+keys the remove actually touched (the affected keys come out of the
+`DELETE ... RETURNING` for free on sqlite 3.35+, with a pre-pass
+fallback below that) instead of re-scanning every key id in the table;
+`ANALYZE` runs once after the migration. Timestamps pack their optional
+extras into spare columns (`value_int` keeps whole seconds, so 0.1.0
+rows and every ordering scan keep working; `value_real` holds the
+microsecond fraction, `value_text` the stored zone).
+
+Measured on 500k entries (200 keys × 2500 files), sqlite WAL:
+
+| operation | 0.7.0 (v1) | 0.8.0 (v2) |
+|---|---|---|
+| bulk write, 500k entries | 1.03 s | 0.99 s |
+| db file size | 52.5 MB | 46.6 MB |
+| read 1000 files' values | 2.7 ms | 2.7 ms |
+| key lookup "exists" (2500 rows) | 1.20 ms | 0.84 ms |
+| key scan ">= value" (2500 rows) | 1.25 ms | 1.64 ms |
+| remove 500 entries + key purge | 0.7 ms | 0.9 ms |
+
+The one deliberate trade-off: a range scan over a whole key walks the
+wider covering index (and the PK btree without the rowid hop), about
+0.4 ms slower per 2500 rows — sub-millisecond in absolute terms and
+user-paced, while the hot paths (per-file reads, key-exists lookups,
+bulk writes, file size) all improve.
 
 **Value types:**
 
@@ -73,7 +107,7 @@ their 32-byte sha256 hash). Database: `db/kvmeta.ext-service.db`.
 | `integer` | int64 | `42`, `-7` |
 | `string` | utf-8, ≤ 256 KiB | as-is |
 | `float` | double (IEEE 754) | `1.5`, `1e10`; `nan` is rejected |
-| `timestamp` | unix seconds, int64 | `1765440000` or ISO 8601 (`2026-12-11 00:00:00`, no zone = UTC) |
+| `timestamp` | unix seconds, int64 + optional microsecond fraction + optional stored zone | `1765440000`, `1765440000.5`, or ISO 8601 (`2026-12-11 00:00:00`, no zone = UTC; `2026-12-11T10:00:00Z`, `...+03:00`, `... EST` keep their zone with the value) |
 | `uuid` | 16 canonical bytes | `550e8400-e29b-41d4-a716-446655440000` |
 | `boolean` | 0/1 | `true/false/yes/no/on/off/1/0` |
 
@@ -114,8 +148,13 @@ Value parsing is type-tolerant: for `=` / `!=` every reading that parses
 counts, so `=10` matches an integer `10` as well as a string `"10"`;
 ordering operators accept integers, floats and timestamps (an ISO date
 means midnight UTC of that day — use `>=` / `<` for whole-day ranges).
-With an empty search box the autocomplete lists your existing keys as
-ready-to-click `hx.kvmeta:<key>` predicates.
+Timestamp thresholds can carry a fraction and an explicit zone
+(quote the value when it has a space):
+`hx.kvmeta:shot.date>="2026-12-11 10:00:00.5 EST"`. Two timestamps are
+equal when their **instants** are — `10:00 UTC` equals `13:00 GMT+3` —
+and a stored fraction takes part in ordering (`> 10:00:00.5` really is
+after the half second). With an empty search box the autocomplete lists
+your existing keys as ready-to-click `hx.kvmeta:<key>` predicates.
 
 ## The TagWiki service
 
@@ -237,25 +276,47 @@ Details:
   tag-context queries (autocomplete context tags, copy commands,
   "select files with tags") with its whole branch, and expanding
   regenerates the rows from the live counts. **Each place has its own
-  switch** — `extended > options` → `extended` page → *file tag lists*,
-  flat list by default, applied to open lists immediately and
-  remembered between sessions. The native listbox machinery is
-  untouched in flat mode (zero layout changes); the tree is pure
-  presentation — searches, tag editing and the context menus work
-  exactly as in the flat list.
+  switch** — `extended > options` → `tag presentation` page → *file tag
+lists*, flat list by default, applied to open lists immediately and
+remembered between sessions. The native listbox machinery is
+untouched in flat mode (zero layout changes); the tree is pure
+presentation — searches, tag editing and the context menus work
+exactly as in the flat list.
+
+  **Collapsible namespaces, properly (0.8.0)** — a click on a grouping
+row toggles its branch open/closed (as in 0.7.0), and now the state
+**is remembered per namespace path and per place**, between dialogs
+and sessions: close the `character` branch in the manage-tags dialog
+and every later tree opens it closed. The right-click menu gained
+**expand all / collapse all namespaces** (tree mode only), a
+**new namespace branches start collapsed** option turns the first
+view of a busy tree into a compact overview, and the **indent width**
+is a setting (0–16 characters of the list font, 4 by default, 0 =
+flat-left). The manage-tags dialog's per-service tab counter counts
+**real tags** again — grouping rows are not tags, and folding a
+branch no longer changes the number.
 
 - **The extended options dialog** (0.7.0) — `extended > options` opens
-  a standalone clone of the native options dialog holding every
-  service and framework setting in one place: the same listbook of
-  pages, the same remember-the-last-page behaviour, the same options
-  search box, the same OK-commits-everything flow:
+a standalone clone of the native options dialog holding every
+service and framework setting in one place: the same listbook of
+pages, the same remember-the-last-page behaviour, the same options
+search box (sitting **on top** of the pages since 0.8.0), the same
+OK-commits-everything flow:
 
-  - **`extended`** — the framework page: the per-place file tag list
-    choices above, and the version blurb;
+  - **`extended`** — the framework page: the version blurb (the file
+    tag list choices moved to their own page in 0.8.0);
+  - **`tag presentation`** (0.8.0, named after the native one) — how
+    the file tag lists draw: the per-place flat / namespace-tree
+    choices, the tree **indent width**, and **new namespace branches
+    start collapsed**;
   - **`kvmeta`** / **`tagwiki`** — one section per ext-service
     (version + running state + its dialogs + its settings — the
-    tagwiki section holds the link-navigation default and the
-    browser's page-list presentation). This is the ground work for
+    kvmeta section holds the **timestamp display timezone** (0.8.0:
+    UTC / system local / `GMT+n` / named zones — how timestamps render
+    and what zone the manage-dialog date picker runs in; a value can
+    still carry its own stored zone, which wins), the tagwiki section
+    holds the link-navigation default and the browser's page-list
+    presentation). This is the ground work for
     per-service settings: a service registers a section in
     `hx/ui/HXSettingsSections.py` (title + panel factory,
     `module:Class` paths supported) and future settings grow there
@@ -336,8 +397,10 @@ Details:
   menu): key tree **with a current-value column** and a filter; the
   value editor is **specialised per type** — int64 spinner, float
   spinner (exponential notation included), text with a utf-8 byte
-  counter, UTC date-time picker (+ "now" button + raw mode for
-  seconds/ISO 8601), uuid with a generator, true/false choice; live
+  counter, date-time picker in the effective zone (+ "now" button, an
+  optional microsecond-fraction field and an explicit-zone choice,
+  raw mode for unix seconds with fractions / ISO 8601 with zones), uuid
+  with a generator, true/false choice; live
   parse preview; selecting a key **pre-fills the editor with the
   current value**. For a single file: "set value" / "remove value" for
   that file only; for a selection: "set/remove for all N files" (remove
@@ -396,7 +459,11 @@ from `HXService` (see `hx/services/kvmeta/`) and register it in
 - an entry in `extended → extended services`.
 
 The framework registry lives in `db/hx.ext-service.db` (tables
-`hx_service_info`, `hx_globals` — flags like the accepted disclaimer).
+`hx_service_info`, `hx_globals` — flags like the accepted disclaimer —
+and `hx_ui_settings`, the per-key ui state store: 0.8.0 moved every ui
+setting out of one JSON blob into **one row per setting**, read through
+an in-process cache and written as small asynchronous upserts that the
+db worker thread serialises, flushed synchronously at shutdown).
 
 ## Build and development
 
@@ -495,6 +562,53 @@ python tools/kvmeta_cli.py --db-dir db purge-orphans   # cleans entries for hash
   for real in one setup only — report anything odd.
 
 ## Version history
+
+- **0.8.0** — the trees grow memory, the options dialog gets its own
+  tag page, timestamps learn time zones and fractions, and KVMeta
+  storage is rebuilt leaner. **(1) Tab-title counters count tags** —
+  the manage-tags dialog's per-service tab counter included the
+  namespace grouping rows of the tree view in its number (and wobbled
+  when branches folded); `GetNumTerms` now asks the tree controller
+  for the real tag count (patch 0016, sixth hook). **(2) Namespaces are
+  properly collapsible** — click-to-toggle as before, plus the
+  expand/collapse state is **remembered per namespace path and per
+  place** (between dialogs and sessions), *expand all / collapse all
+  namespaces* in the tag-list context menu (patch 0022), a *new
+  namespace branches start collapsed* option, and a configurable tree
+  **indent width** (0–16 characters). **(3) A `tag presentation`
+  options page** — the per-place file tag list choices moved off the
+  `extended` page onto their own page, named after the native options
+  dialog's own tag presentation page, together with the two new tree
+  settings; the options dialog's **search box moved to the top**.
+  **(4) UI state persistence rebuilt** — one JSON blob under a global
+  flag became **one row per setting** in a new `hx_ui_settings` table
+  (framework schema v2, migrated on boot): reads hit an in-process
+  cache, writes are small asynchronous upserts serialised on the db
+  worker (no more read-modify-write of the whole blob per change),
+  flushed at shutdown; the kvmeta and tagwiki browsers now remember
+  their **column widths** too. **(5) Timestamps learn zones and
+  fractions** — a kvmeta option picks the **display timezone** (UTC /
+  system local / `GMT+n` / named); a timestamp value can carry an
+  **explicitly stored zone** (`UTC`, `GMT+3`, `EST`, ... — parsed from
+  ISO 8601 offsets or typed into the editor's zone choice) and a
+  **microsecond fraction** (entered in the fraction field or parsed
+  from `.5`-style input); both display, round-trip through storage,
+  JSON / clipboard and the CLI, and take part in search predicates
+  (`>="2026-12-11 10:00:00.5 EST"`); equality compares **instants**
+  (the stored zone never blocks a match). **(6) KVMeta storage and
+  indexing optimised** (service 0.2.0, schema v2) — `kvmeta_entries`
+  rebuilt WITHOUT ROWID, the `(key_id)` index became the covering
+  `(key_id, hash)`, `ANALYZE` after migration, and key cleanup after
+  removes probes only the touched keys (`DELETE ... RETURNING` with a
+  fallback): -11% file size, -30% key-exists lookups, slightly faster
+  writes; one documented trade-off — whole-key range scans are
+  ~0.4 ms slower per 2500 rows (see the benchmark table above).
+  **(7) A leftover broken patch is gone** — a stale `0021-options-hx-
+  pages.patch` (a pre-0.7.0 design remnant calling a hook that does
+  not exist) had crept back into the repository and would have crashed
+  the native `file > options` dialog on a build from HEAD; the released
+  0.7.0 zips never contained it, and a new test now guards that every
+  patch only calls `HXHooks` functions that actually exist.
 
 - **0.7.0** — the tree features, the extended options dialog, and the
   wiki viewer grown up. **(1) The TagWiki browser's page list can be a
@@ -627,6 +741,9 @@ python tools/kvmeta_cli.py --db-dir db purge-orphans   # cleans entries for hash
 
 - a KVMeta value column in the file browser list (the thumbnail icon
   overlay of 0.5.0 covers the at-a-glance case);
+- value-ordered indexes (`key_id, value_int` / `value_real`) for
+  KVMeta keys that grow huge, if range searches over big keys ever
+  become a bottleneck;
 - automatic orphan cleanup on the `notify_new_physical_file_deletes`
   event;
 - TagWiki: a wiki page in the media viewer, bulk import from e621 wiki

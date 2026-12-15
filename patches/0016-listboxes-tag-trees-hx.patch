@@ -2,7 +2,7 @@
 #
 # Part of the thin-fork patch layer over upstream hydrus (v698).
 # Applies to: hydrus/client/gui/lists/ClientGUIListBoxes.py
-# Purpose: five thin hooks that let hx (Hydrus Extended) lay a file tag
+# Purpose: six thin hooks that let hx (Hydrus Extended) lay a file tag
 # list out as a namespace tree (see hx/ui/HXTagListTrees.py):
 #   - ListBox._HandleClick start: a left click on a namespace grouping
 #     row toggles expand/collapse instead of selecting;
@@ -14,7 +14,10 @@
 #     in tree mode a leaf row drops its redundant 'ns:' prefix, the
 #     namespace is the grouping row above it;
 #   - ListBoxTagsMedia._Sort end: the upstream sort scrambles the tree
-#     order, so re-apply the layout after it.
+#     order, so re-apply the layout after it;
+#   - ListBox.GetNumTerms (0.8.0): namespace grouping rows are not
+#     tags -- the controller answers the real tag count so the
+#     manage-tags tab counter stays right in tree mode.
 #
 # This patch only adds guarded hooks into `hx` (Hydrus Extended). All
 # logic lives in the hx/ package; every hook is wrapped so a failure
@@ -69,7 +72,12 @@
          self._Hit( shift, ctrl, logical_index )
          
  
-@@ -2514,16 +2528,27 @@
+@@ -2509,21 +2523,32 @@
+         current_visible_index = first_visible_positional_index
+         
+         for logical_index in range( first_visible_logical_index, last_visible_logical_index + 1 ):
+             
+             term = self._GetTermFromLogicalIndex( logical_index )
              
              rows_of_texts_and_colours = self._GetRowsOfTextsAndColours( term )
              
@@ -97,7 +105,35 @@
                      
                      ( this_text_size, text ) = ClientGUIFunctions.GetTextSizeFromPainter( painter, text )
                      
-@@ -5168,16 +5187,22 @@
+@@ -3042,16 +3067,27 @@
+         
+     
+     def GetLastWheelEventThatScrolledTime( self ):
+         
+         return self._last_wheel_event_that_scrolled_time
+         
+     
+     def GetNumTerms( self ):
++        
++        # added by Hydrus Extended -- in namespace-tree mode the grouping
++        # rows are not tags: the controller answers the real tag count
++        # (collapsed branches still count); None for every plain list
++        import hx
++        
++        hx_count = hx.HXHooks.GetListBoxTermCount( self )
++        
++        if hx_count is not None:
++            
++            return hx_count
+         
+         return len( self._ordered_terms )
+         
+     
+     def HasValues( self ):
+         
+         return len( self._ordered_terms ) > 0
+         
+@@ -5168,16 +5204,22 @@
              
              item_to_sibling_key_wrapper = lambda term: term.GetBestTag()
              

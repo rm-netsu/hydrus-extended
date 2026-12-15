@@ -30,7 +30,13 @@ painted row, and the media viewer's background copy of the list draws
 the same tree).
 
 Each of the three places has its own flat/tree setting (options dialog,
-'extended' page), so they can be flipped individually.
+'tag presentation' page), so they can be flipped individually. Three
+more presentation settings apply to every tree (0.8.0): the **indent
+width** in characters of the list's font (default 4, 0..16), whether
+**new namespace branches start collapsed** (default: expanded), and the
+**remembered expand/collapse state** of every namespace you toggled --
+per namespace path and per place, kept between dialogs and sessions
+(the right-click menu also offers expand-all / collapse-all).
 
 How it works
 ------------
@@ -98,14 +104,34 @@ LOCATION_LABELS = {
 
 SETTING_KEY_PREFIX = 'tag_list_display_'
 
+# --- the tree presentation settings (0.8.0) ---
+
+# the indent of one depth level, in characters of the list's font
+
+INDENT_SETTING = 'tag_tree_indent_chars_v1'
+INDENT_DEFAULT_CHARS = 4
+INDENT_MIN_CHARS = 0
+INDENT_MAX_CHARS = 16
+
+# whether namespace branches never seen before start collapsed
+
+START_COLLAPSED_SETTING = 'tag_tree_start_collapsed_v1'
+
+# the remembered expand/collapse state: { location: { path: expanded } }
+# (an explicit toggle writes the path's state; unseen paths take the
+# start-collapsed default)
+
+TREE_STATE_SETTING = 'tag_tree_state_v1'
+
 # the expander text prefix, drawn exactly like the user spec'd it
 
 EXPANDER_COLLAPSED = '+'
 EXPANDER_EXPANDED = '-'
 
 # one indent step is the width of four characters of the list's font
+# (the default of the tag_tree_indent_chars_v1 setting)
 
-INDENT_STEP_CHARS = 4
+INDENT_STEP_CHARS = INDENT_DEFAULT_CHARS
 
 # Qt: MouseButton.LeftButton -- compared as an int so this module needs
 # no qtpy import (PyQt5/PySide2/PySide6 all agree on the value)
@@ -122,6 +148,166 @@ _controllers: 'weakref.WeakKeyDictionary' = weakref.WeakKeyDictionary()
 # invalidate on write (the options page is the only writer)
 
 _mode_cache: dict = {}
+
+# the indent width (characters) -- cached, invalidated on write
+
+_indent_chars_cache: int | None = None
+
+# whether unseen namespaces start collapsed -- cached, invalidated on
+# write
+
+_start_collapsed_cache: bool | None = None
+
+# the remembered expand/collapse state -- { location: { path: bool } },
+# loaded once, updated on every toggle, written back write-behind
+
+_tree_state_cache: dict | None = None
+
+
+def ResetCachesForTests() -> None:
+    """Drop every cached setting (tests use this between fixtures)."""
+
+    global _indent_chars_cache, _start_collapsed_cache, _tree_state_cache
+
+    _mode_cache.clear()
+
+    _indent_chars_cache = None
+    _start_collapsed_cache = None
+    _tree_state_cache = None
+
+
+# --- the tree presentation settings (0.8.0) ---
+
+
+def GetIndentStepChars() -> int:
+    """The indent of one tree depth, in characters of the list font."""
+
+    global _indent_chars_cache
+
+    if _indent_chars_cache is None:
+
+        from hx.ui import HXUISettings
+
+        value = HXUISettings.GetUISetting( INDENT_SETTING, INDENT_DEFAULT_CHARS )
+
+        if isinstance( value, bool ) or not isinstance( value, int ):
+
+            value = INDENT_DEFAULT_CHARS
+
+        value = max( INDENT_MIN_CHARS, min( INDENT_MAX_CHARS, value ) )
+
+        _indent_chars_cache = value
+
+    return _indent_chars_cache
+
+
+def SetIndentStepChars( chars: int ) -> None:
+    """Persist the indent width and re-layout every live tree."""
+
+    global _indent_chars_cache
+
+    if isinstance( chars, bool ) or not isinstance( chars, int ):
+
+        raise ValueError( f'The indent width must be an int (characters), got {chars!r}.' )
+
+    chars = max( INDENT_MIN_CHARS, min( INDENT_MAX_CHARS, chars ) )
+
+    from hx.ui import HXUISettings
+
+    HXUISettings.SetUISetting( INDENT_SETTING, chars )
+
+    _indent_chars_cache = chars
+
+    NotifyDisplaySettingsChanged()
+
+
+def GetStartCollapsed() -> bool:
+    """Whether namespace branches never seen before start collapsed."""
+
+    global _start_collapsed_cache
+
+    if _start_collapsed_cache is None:
+
+        from hx.ui import HXUISettings
+
+        _start_collapsed_cache = HXUISettings.GetUISetting( START_COLLAPSED_SETTING, False ) is True
+
+    return _start_collapsed_cache
+
+
+def SetStartCollapsed( collapsed: bool ) -> None:
+
+    global _start_collapsed_cache
+
+    from hx.ui import HXUISettings
+
+    HXUISettings.SetUISetting( START_COLLAPSED_SETTING, bool( collapsed ) )
+
+    _start_collapsed_cache = bool( collapsed )
+
+    NotifyDisplaySettingsChanged()
+
+
+def _GetTreeState() -> dict:
+    """The remembered expand/collapse states, loaded once."""
+
+    global _tree_state_cache
+
+    if _tree_state_cache is None:
+
+        from hx.ui import HXUISettings
+
+        value = HXUISettings.GetUISetting( TREE_STATE_SETTING, {} )
+
+        if not isinstance( value, dict ):
+
+            value = {}
+
+        _tree_state_cache = {
+
+            location: {
+                path: ( state is True )
+                for ( path, state ) in paths.items()
+                if isinstance( path, str )
+            }
+
+            for ( location, paths ) in value.items()
+            if isinstance( location, str ) and isinstance( paths, dict )
+
+        }
+
+    return _tree_state_cache
+
+
+def _WriteTreeState() -> None:
+
+    if _tree_state_cache is None:
+
+        return
+
+    from hx.ui import HXUISettings
+
+    HXUISettings.SetUISetting( TREE_STATE_SETTING, _tree_state_cache )
+
+
+def _GetExpandedState( location_key: str, path: str ) -> bool:
+    """The initial expanded state of one namespace path: what you last
+    left it at, else the start-collapsed default."""
+
+    location_state = _GetTreeState().get( location_key, {} )
+
+    if path in location_state:
+
+        return location_state[ path ]
+
+    return not GetStartCollapsed()
+
+
+def _RememberExpandedState( location_key: str, path: str, expanded: bool ) -> None:
+
+    _GetTreeState().setdefault( location_key, {} )[ path ] = expanded
+
+    _WriteTreeState()
 
 
 def GetDisplayMode( location_key: str ) -> str:
@@ -468,6 +654,48 @@ class TagListTreeController:
 
         return GetDisplayMode( self._location_key )
 
+    def GetRealTermCount( self ) -> int:
+        """How many real tags the list holds -- grouping rows are not
+        tags, and collapsed branches still count (the manage-tags
+        dialog's tab counter and every count derived from
+        ``GetNumTerms`` must not wobble when a branch folds).
+
+        The authoritative number is the counter-derived current tag set
+        (exactly what the flat list shows); listboxes without the
+        counter machinery fall back to visible real terms plus the
+        descendants of collapsed branches.
+        """
+
+        try:
+
+            current_tags = self._GetCurrentTags()
+
+            if current_tags is not None:
+
+                return len( current_tags )
+
+            count = 0
+
+            for term in self._listbox._ordered_terms:
+
+                if isinstance( term, HXNamespaceListTerm ):
+
+                    if not term.expanded and term._descendant_tags is not None:
+
+                        count += len( term._descendant_tags )
+
+                else:
+
+                    count += 1
+
+            return count
+
+        except Exception:
+
+            traceback.print_exc()
+
+            return len( self._listbox._ordered_terms )
+
     # --- layout ---
 
     def Rebuild( self ) -> None:
@@ -726,6 +954,13 @@ class TagListTreeController:
 
                     term = HXNamespaceListTerm( node.path, node.label )
 
+                    # a fresh branch opens the way you last left this
+                    # namespace (per place, remembered between
+                    # sessions), else per the start-collapsed option;
+                    # a live term keeps its current state
+
+                    term.expanded = _GetExpandedState( self._location_key, node.path )
+
                     self._namespace_terms[ node.path ] = term
 
                 term.depth = depth
@@ -913,19 +1148,29 @@ class TagListTreeController:
 
         if self._indent_step_pixels is None:
 
-            try:
+            chars = GetIndentStepChars()
 
-                metrics = self._listbox.fontMetrics()
+            if chars <= 0:
 
-                self._indent_step_pixels = metrics.horizontalAdvance( 'n' * INDENT_STEP_CHARS )
+                # a zero indent setting means flat-left rows
 
-            except Exception:
+                self._indent_step_pixels = 0
 
-                self._indent_step_pixels = INDENT_STEP_CHARS * 8
+            else:
+
+                try:
+
+                    metrics = self._listbox.fontMetrics()
+
+                    self._indent_step_pixels = metrics.horizontalAdvance( 'n' * chars )
+
+                except Exception:
+
+                    self._indent_step_pixels = chars * 8
 
             if not self._indent_step_pixels:
 
-                self._indent_step_pixels = INDENT_STEP_CHARS * 8
+                self._indent_step_pixels = chars * 8 if chars > 0 else 0
 
         return self._indent_step_pixels
 
@@ -978,6 +1223,12 @@ class TagListTreeController:
 
             term.expanded = not term.expanded
 
+            # the toggle is remembered for this namespace path (per
+            # place), so the next dialog / session opens it the way
+            # you left it
+
+            _RememberExpandedState( self._location_key, term.path, term.expanded )
+
             self.Rebuild()
 
             listbox._SetVirtualSize()
@@ -991,12 +1242,56 @@ class TagListTreeController:
 
             return False
 
+    # --- expand / collapse all (the tag-list context menu) ---
+
+    def ExpandAll( self ) -> None:
+
+        self._SetAllExpanded( True )
+
+
+    def CollapseAll( self ) -> None:
+
+        self._SetAllExpanded( False )
+
+
+    def _SetAllExpanded( self, expanded: bool ) -> None:
+
+        try:
+
+            paths = []
+
+            for term in self._namespace_terms.values():
+
+                term.expanded = expanded
+
+                paths.append( term.path )
+
+            for path in paths:
+
+                _RememberExpandedState( self._location_key, path, expanded )
+
+            self.Rebuild()
+
+            self._listbox._SetVirtualSize()
+
+            self._listbox.widget().update()
+
+        except Exception:
+
+            traceback.print_exc()
+
     # --- settings changes ---
 
     def RefreshAfterSettingsChange( self ) -> None:
-        """The flat/tree mode of this list's place may have changed."""
+        """The flat/tree mode (or the indent width) of this list's place
+        may have changed."""
 
         try:
+
+            # the indent width may have changed: recompute the pixel
+            # step from the setting on the next pass
+
+            self._indent_step_pixels = None
 
             mode = GetDisplayMode( self._location_key )
 

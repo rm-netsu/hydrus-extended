@@ -157,11 +157,26 @@ class KVMetaSearchSpec:
 
                     continue
 
-                if _OrderingHolds( self.operator, kv_value.value, candidate.value ):
+                if _OrderingHolds( self.operator, _OrderingKey( kv_value ), _OrderingKey( candidate ) ):
 
                     return True
 
             return False
+
+
+def _OrderingKey( kv_value: KVTypes.KVValue ):
+    """The comparable of a stored value for ordering.
+
+    Timestamps compare as ( seconds, micros ) so a fraction in the
+    predicate threshold matters; every other type compares its raw
+    value.
+    """
+
+    if kv_value.value_type == KVValueType.TIMESTAMP:
+
+        return ( kv_value.value, kv_value.timestamp_micros or 0 )
+
+    return kv_value.value
 
 
 def _OrderingHolds( operator: str, stored, threshold ) -> bool:
@@ -194,6 +209,14 @@ def _OrderingHolds( operator: str, stored, threshold ) -> bool:
 def _TryParse( value_type: KVValueType, text: str ) -> KVTypes.KVValue | None:
 
     try:
+
+        if value_type == KVValueType.TIMESTAMP:
+
+            # the full parse: a fraction and/or an explicit zone in the
+            # predicate text ('>=2026-12-11 10:00:00.5 EST') travel with
+            # the candidate value
+
+            return KVTypes.ParseTimestampValueFromText( text )
 
         return KVTypes.KVValue( value_type, KVTypes.ParseValueFromText( value_type, text ) )
 

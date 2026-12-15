@@ -138,6 +138,10 @@ class TagWikiBrowserPanel( ClientGUIScrolledPanels.ResizingScrolledPanel ):
 
         self._tree.setMinimumSize( min_width, min_height )
 
+        # 0.8.0: remembered column widths (per-key ui settings rows)
+
+        HXUISettings.RestoreColumnWidths( self._tree, 'tagwiki_browser_column_widths_v1' )
+
         self._view_header = ClientGUICommon.BetterStaticText( self, '' )
         self._view_header.setWordWrap( True )
 
@@ -239,6 +243,14 @@ class TagWikiBrowserPanel( ClientGUIScrolledPanels.ResizingScrolledPanel ):
         if manager is not None:
 
             manager.RemoveServiceListener( 'tagwiki', self._TagWikiChanged )
+
+        # 0.8.0: the column widths the user leaves are remembered
+
+        updates = {}
+
+        HXUISettings.SaveColumnWidths( self._tree, 'tagwiki_browser_column_widths_v1', updates )
+
+        HXUISettings.UpdateUISettings( updates )
 
         # cancel any in-flight preview lookups
 

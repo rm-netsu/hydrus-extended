@@ -174,7 +174,16 @@ def CmdSet( args ):
 
         value_type = KVTypes.NAME_TYPE_LOOKUP[ type_name ]
 
-        kv_value = KVTypes.KVValue( value_type, KVTypes.ParseValueFromText( value_type, args.value ) )
+        if value_type == KVTypes.KVValueType.TIMESTAMP:
+
+            # the full parse: fractions and explicit zones
+            # ('2026-12-11 10:00:00.5 EST') survive the CLI too
+
+            kv_value = KVTypes.ParseTimestampValueFromText( args.value )
+
+        else:
+
+            kv_value = KVTypes.KVValue( value_type, KVTypes.ParseValueFromText( value_type, args.value ) )
 
         with connection:
 
@@ -233,7 +242,13 @@ def CmdFind( args ):
 
                 value_type = KVTypes.KVValueType.STRING
 
-            kv_value = KVTypes.KVValue( value_type, KVTypes.ParseValueFromText( value_type, raw_value ) )
+            if value_type == KVTypes.KVValueType.TIMESTAMP:
+
+                kv_value = KVTypes.ParseTimestampValueFromText( raw_value )
+
+            else:
+
+                kv_value = KVTypes.KVValue( value_type, KVTypes.ParseValueFromText( value_type, raw_value ) )
 
         hashes = KVStorage.FindHashes( connection, key, operator, kv_value, limit = args.limit )
 

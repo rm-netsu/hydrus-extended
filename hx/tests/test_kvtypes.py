@@ -212,6 +212,212 @@ class TestJSON( unittest.TestCase ):
             self.assertEqual( restored, kv_value )
 
 
+
+class TestTimestampExtras( unittest.TestCase ):
+    """The 0.2.0 timestamp extras: explicit stored zones + fractions."""
+
+    def test_extras_validation( self ):
+
+        T = KVTypes.KVValueType.TIMESTAMP
+
+        v = KVTypes.KVValue( T, 100, timestamp_tz='est' )
+        self.assertEqual( v.timestamp_tz, 'EST' )
+
+        v = KVTypes.KVValue( T, 100, timestamp_tz='GMT+05:30' )
+        self.assertEqual( v.timestamp_tz, 'GMT+5:30' )
+
+        v = KVTypes.KVValue( T, 100, timestamp_micros=250000 )
+        self.assertEqual( v.timestamp_micros, 250000 )
+
+        # a zero fraction is normalised away
+
+        v = KVTypes.KVValue( T, 100, timestamp_micros=0 )
+        self.assertIsNone( v.timestamp_micros )
+
+        with self.assertRaises( KVTypes.KVValueTypeError ):
+            KVTypes.KVValue( T, 100, timestamp_tz='MARS' )
+
+        with self.assertRaises( KVTypes.KVValueTypeError ):
+            KVTypes.KVValue( T, 100, timestamp_micros=1000000 )
+
+        with self.assertRaises( KVTypes.KVValueTypeError ):
+            KVTypes.KVValue( T, 100, timestamp_micros=True )
+
+        # non-timestamps refuse the extras
+
+        with self.assertRaises( KVTypes.KVValueTypeError ):
+            KVTypes.KVValue( KVTypes.KVValueType.INTEGER, 1, timestamp_tz='UTC' )
+
+
+    def test_instant_equality_ignores_the_zone( self ):
+
+        T = KVTypes.KVValueType.TIMESTAMP
+
+        a = KVTypes.KVValue( T, 1796983200, timestamp_tz='UTC' )
+        b = KVTypes.KVValue( T, 1796983200, timestamp_tz='EST' )
+        c = KVTypes.KVValue( T, 1796983200 )
+
+        self.assertEqual( a, b )
+        self.assertEqual( a, c )
+        self.assertEqual( hash( a ), hash( b ) )
+
+        # the fraction is part of the instant
+
+        d = KVTypes.KVValue( T, 1796983200, timestamp_micros=1 )
+        self.assertNotEqual( a, d )
+
+
+    def test_full_parse_shapes( self ):
+
+        T = KVTypes.KVValueType.TIMESTAMP
+
+        cases = {
+            '1796947200' : ( 1796947200, None, None ),
+            '1796947200.5' : ( 1796947200, None, 500000 ),
+            '-100.000001' : ( -100, None, 1 ),
+            '2026-12-11' : ( 1796947200, None, None ),
+            '2026-12-11 10:00' : ( 1796983200, None, None ),
+            '2026-12-11 10:00:00.123' : ( 1796983200, None, 123000 ),
+            '2026-12-11T10:00:00Z' : ( 1796983200, 'UTC', None ),
+            '2026-12-11 10:00:00+03:00' : ( 1796972400, 'GMT+3', None ),
+            '2026-12-11 10:00:00 EST' : ( 1797001200, 'EST', None ),
+            '2026-12-11 10:00:00,5 GMT+3' : ( 1796972400, 'GMT+3', 500000 ),
+        }
+
+        for ( text, ( seconds, tz, micros ) ) in cases.items():
+
+            parsed = KVTypes.ParseTimestampValueFromText( text )
+
+            self.assertEqual( parsed.value, seconds, text )
+            self.assertEqual( parsed.timestamp_tz, tz, text )
+            self.assertEqual( parsed.timestamp_micros, micros, text )
+
+
+    def test_full_parse_same_instant_any_zone( self ):
+
+        v1 = KVTypes.ParseTimestampValueFromText( '2026-12-11 10:00:00 UTC' )
+        v2 = KVTypes.ParseTimestampValueFromText( '2026-12-11 13:00:00 GMT+3' )
+        v3 = KVTypes.ParseTimestampValueFromText( '2026-12-11 05:00:00 EST' )
+
+        self.assertEqual( v1, v2 )
+        self.assertEqual( v1, v3 )
+
+
+    def test_full_parse_errors( self ):
+
+        for bad in ( '', '   ', 'not a date', '2026-13-45', '2026-12-11 10:00:00 MARS', '1796947200 EST', None, 5 ):
+
+            with self.assertRaises( KVTypes.KVValueTypeError, msg = repr( bad ) ):
+
+                if bad is None or not isinstance( bad, str ):
+
+                    KVTypes.ParseTimestampValueFromText( bad )
+
+                else:
+
+                    KVTypes.ParseTimestampValueFromText( bad )
+
+
+    def test_legacy_parse_entry_point_still_answers_int( self ):
+
+        # ParseValueFromText keeps its 0.1.0 contract: whole seconds
+
+        T = KVTypes.KVValueType.TIMESTAMP
+
+        self.assertEqual( KVTypes.ParseValueFromText( T, '1796947200' ), 1796947200 )
+        self.assertEqual( KVTypes.ParseValueFromText( T, '2026-12-11T10:00:00Z' ), 1796983200 )
+        self.assertIsInstance( KVTypes.ParseValueFromText( T, '2026-12-11 10:00:00.5' ), int )
+
+
+    def test_extras_round_trip_through_sqlite_packing( self ):
+
+        T = KVTypes.KVValueType.TIMESTAMP
+
+        samples = [
+            KVTypes.KVValue( T, 1796983200 ),
+            KVTypes.KVValue( T, 1796983200, timestamp_tz='UTC' ),
+            KVTypes.KVValue( T, 1796983200, timestamp_tz='GMT+3' ),
+            KVTypes.KVValue( T, 1796983200, timestamp_tz='EST' ),
+            KVTypes.KVValue( T, 1796983200, timestamp_micros=123456 ),
+            KVTypes.KVValue( T, -100, timestamp_tz='IST', timestamp_micros=1 ),
+        ]
+
+        for kv_value in samples:
+
+            packed = KVTypes.PackValue( kv_value )
+
+            # the extras land in the spare columns of a timestamp row
+
+            if kv_value.timestamp_tz is not None:
+
+                self.assertEqual( packed.value_text, kv_value.timestamp_tz )
+
+            if kv_value.timestamp_micros is not None:
+
+                self.assertEqual( int( packed.value_real ), kv_value.timestamp_micros )
+
+            unpacked = KVTypes.UnpackValue( packed.value_type, packed.value_int, packed.value_real, packed.value_text, packed.value_blob )
+
+            self.assertEqual( unpacked, kv_value )
+
+
+    def test_old_rows_without_extras_unpack_cleanly( self ):
+
+        # a 0.1.0 row: value_int set, the other columns NULL
+
+        unpacked = KVTypes.UnpackValue( int( KVTypes.KVValueType.TIMESTAMP ), 1796947200, None, None, None )
+
+        self.assertEqual( unpacked.value, 1796947200 )
+        self.assertIsNone( unpacked.timestamp_tz )
+        self.assertIsNone( unpacked.timestamp_micros )
+
+
+    def test_json_keeps_plain_ints_and_travels_rich_values( self ):
+
+        T = KVTypes.KVValueType.TIMESTAMP
+
+        # plain stays int (the 0.1.0 json shape)
+
+        plain = KVTypes.KVValue( T, 1796983200 )
+
+        self.assertEqual( KVTypes.ValueToJSONValue( plain ), 1796983200 )
+
+        # rich values travel as ISO 8601 and come back whole
+
+        rich = [
+            KVTypes.KVValue( T, 1796983200, timestamp_tz='UTC' ),
+            KVTypes.KVValue( T, 1796983200, timestamp_tz='GMT+3' ),
+            KVTypes.KVValue( T, 1796983200, timestamp_tz='EST' ),
+            KVTypes.KVValue( T, 1796983200, timestamp_micros=123000 ),
+            KVTypes.KVValue( T, 1796983200, timestamp_tz='IST', timestamp_micros=5 ),
+        ]
+
+        for kv_value in rich:
+
+            json_value = KVTypes.ValueToJSONValue( kv_value )
+
+            self.assertIsInstance( json_value, str )
+
+            restored = KVTypes.JSONValueToValue( T, json_value )
+
+            self.assertEqual( restored, kv_value, json_value )
+
+        # and the reader still accepts the old shapes
+
+        self.assertEqual( KVTypes.JSONValueToValue( T, 1796983200 ).value, 1796983200 )
+        self.assertEqual( KVTypes.JSONValueToValue( T, 1796983200.5 ).timestamp_micros, 500000 )
+
+
+    def test_display_shows_zone_and_fraction( self ):
+
+        T = KVTypes.KVValueType.TIMESTAMP
+
+        self.assertEqual( KVTypes.KVValue( T, 1796947200 ).ToDisplayString(), '2026-12-11 00:00:00 UTC' )
+        self.assertEqual( KVTypes.KVValue( T, 1796947200, timestamp_tz='GMT+3' ).ToDisplayString(), '2026-12-11 03:00:00 GMT+3' )
+        self.assertEqual( KVTypes.KVValue( T, 1796947200, timestamp_micros=123000 ).ToDisplayString(), '2026-12-11 00:00:00.123 UTC' )
+        self.assertEqual( KVTypes.KVValue( T, 1796947200, timestamp_tz='EST', timestamp_micros=5 ).ToDisplayString(), '2026-12-10 19:00:00.000005 EST' )
+
+
 if __name__ == '__main__':
 
     unittest.main()

@@ -1,5 +1,5 @@
 {
-    "version": "0.7.0",
+    "version": "0.8.0",
     "upstream": {
         "repo": "https://github.com/hydrusnetwork/hydrus",
         "tag": "v698",
@@ -8,7 +8,7 @@
         "extract_dir": "hydrus-698"
     },
     "services": {
-        "kvmeta": "0.1.0",
+        "kvmeta": "0.2.0",
         "tagwiki": "0.3.0"
     }
 }

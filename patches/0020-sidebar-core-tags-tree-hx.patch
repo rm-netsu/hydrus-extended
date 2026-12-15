@@ -21,7 +21,7 @@
          self._current_selection_tags_list = ListBoxTagsMediaSidebar( self._current_selection_tags_box, self._page_manager, self._page_key, tag_display_type = tag_display_type )
          
 +        # added by Hydrus Extended -- this tag list can be a namespace tree
-+        # (options dialog, 'extended' page: 'search page tag list')
++        # (options dialog, 'tag presentation' page: 'search page tag list')
 +        import hx
 +        
 +        hx.HXHooks.SetTagsListBoxTreeLocation( self._current_selection_tags_list, 'search_page' )

@@ -24,7 +24,7 @@
          # tags on the top left
 +
 +        # added by Hydrus Extended -- when the media viewer tag list is a
-+        # namespace tree (options dialog, 'extended' page), paint the same
++        # namespace tree (options dialog, 'tag presentation' page), paint the same
 +        # tree the tags hover window shows (grouping rows, indents, bare
 +        # subtag leaves) instead of this flat copy
 +        import hx

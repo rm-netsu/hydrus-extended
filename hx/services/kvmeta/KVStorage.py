@@ -3,25 +3,41 @@
 """The KVMeta sqlite storage layer.
 
 Pure functions over a sqlite3 connection; they are always executed on the
-hx db worker thread. Schema v1:
+hx db worker thread. Schema v2 (service 0.2.0):
 
     kvmeta_keys ( key_id, key )          key text is unique, lowercase
     kvmeta_entries ( hash, key_id, value_type, value_* )
-        primary key ( hash, key_id ) -- one file, one key, one value
-        index on key_id for key-first lookups
+        WITHOUT ROWID, PRIMARY KEY ( hash, key_id ) -- the rows live in
+        the primary-key btree itself: one btree less than a rowid
+        table, and hash-first lookups (the manage dialog, the icon
+        rules, the per-file reads) need one seek instead of seek +
+        rowid hop
+        kvmeta_entries_key_id_hash ( key_id, hash ) -- a covering index
+        for key-first lookups: 'which files have this key' and the
+        ordering scans answer straight out of the index, ordered by
+        hash, no sort step
+    timestamps pack their optional extras into the spare columns:
+    value_int holds whole seconds (unchanged since 0.1.0, so ordering
+    scans keep working), value_real the microsecond fraction, value_text
+    the explicit stored zone
+
+Migration v2 rebuilds the table from the v1 shape and runs ANALYZE so
+the query planner sees the new indexes.
 
 Files are identified by their raw 32-byte sha256 hash, which keeps this
 database fully decoupled from the main hydrus db internals.
 """
 
+import sqlite3
+
 from hx import HXConstants as HXC
 from hx.framework import HXVersions
 from hx.services.kvmeta import KVTypes
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 SERVICE_NAME = 'kvmeta'
-SERVICE_VERSION = '0.1.0'
+SERVICE_VERSION = '0.2.0'
 
 
 class KeyStats:
@@ -69,10 +85,54 @@ def _CreateSchemaV1( connection ) -> None:
     connection.execute( 'CREATE INDEX IF NOT EXISTS kvmeta_entries_key_id ON kvmeta_entries ( key_id );' )
 
 
+def _MigrateToV2( connection ) -> None:
+    """0.2.0: the storage / indexing optimisation.
+
+    * ``kvmeta_entries`` is rebuilt WITHOUT ROWID: the data lives in
+      the ( hash, key_id ) primary-key btree, so the rowid indirection
+      (and the separate implicit UNIQUE index of a rowid table) is gone
+      -- smaller files, faster hash-first reads, faster writes;
+    * the plain ``( key_id )`` index becomes the covering
+      ``( key_id, hash )``: key-first lookups ('files with this key',
+      ordering scans) answer straight out of the index, ordered by
+      hash, with no sort step and no row fetches;
+    * ANALYZE runs once so the planner knows the new shapes.
+    """
+
+    connection.execute( '''
+        CREATE TABLE IF NOT EXISTS kvmeta_entries_v2 (
+            hash BLOB NOT NULL,
+            key_id INTEGER NOT NULL,
+            value_type INTEGER NOT NULL,
+            value_int INTEGER,
+            value_real REAL,
+            value_text TEXT,
+            value_blob BLOB,
+            PRIMARY KEY ( hash, key_id )
+        ) WITHOUT ROWID;
+    ''' )
+
+    connection.execute( '''
+        INSERT INTO kvmeta_entries_v2 ( hash, key_id, value_type, value_int, value_real, value_text, value_blob )
+        SELECT hash, key_id, value_type, value_int, value_real, value_text, value_blob FROM kvmeta_entries;
+    ''' )
+
+    connection.execute( 'DROP TABLE kvmeta_entries;' )
+
+    connection.execute( 'ALTER TABLE kvmeta_entries_v2 RENAME TO kvmeta_entries;' )
+
+    connection.execute( 'DROP INDEX IF EXISTS kvmeta_entries_key_id;' )
+
+    connection.execute( 'CREATE INDEX IF NOT EXISTS kvmeta_entries_key_id_hash ON kvmeta_entries ( key_id, hash );' )
+
+    connection.execute( 'ANALYZE;' )
+
+
 def GetMigrations() -> tuple:
 
     return (
         ( 1, _CreateSchemaV1 ),
+        ( 2, _MigrateToV2 ),
     )
 
 
@@ -136,13 +196,35 @@ def _GetKeyId( connection, key: str ):
     return key_id[ 0 ]
 
 
-def _PurgeUnusedKeys( connection ) -> int:
+def _PurgeKeysIfUnused( connection, key_ids ) -> int:
+    """Delete the keys of ``key_ids`` that no longer have any entry.
 
-    cursor = connection.execute(
-        'DELETE FROM kvmeta_keys WHERE key_id NOT IN ( SELECT DISTINCT key_id FROM kvmeta_entries );'
-    )
+    0.2.0: the old purge was a full-table 'key_id NOT IN ( SELECT
+    DISTINCT key_id FROM kvmeta_entries )' scan on *every* remove; now
+    only the keys the remove actually touched are probed -- one index
+    seek per key against kvmeta_entries_key_id_hash.
+    """
 
-    return cursor.rowcount
+    deleted = 0
+
+    for key_id in set( key_ids ):
+
+        if key_id is None:
+
+            continue
+
+        has_entries = connection.execute(
+            'SELECT 1 FROM kvmeta_entries WHERE key_id = ? LIMIT 1;',
+            ( key_id, )
+        ).fetchone() is not None
+
+        if not has_entries:
+
+            cursor = connection.execute( 'DELETE FROM kvmeta_keys WHERE key_id = ?;', ( key_id, ) )
+
+            deleted += cursor.rowcount
+
+    return deleted
 
 
 def _RowToKVValue( row ) -> KVTypes.KVValue:
@@ -321,31 +403,58 @@ def FindHashes( connection, key: str, operator: str = 'exists', kv_value: KVType
 
         packed = KVTypes.PackValue( kv_value )
 
-        conditions = [ 'value_type = ?' ]
-        params.append( packed.value_type )
+        if kv_value.value_type == KVTypes.KVValueType.TIMESTAMP:
 
-        for column in ( 'value_int', 'value_real', 'value_text', 'value_blob' ):
+            # instant equality: seconds + fraction, the stored zone is
+            # display metadata and does not take part
 
-            value = getattr( packed, column )
+            comparison = 'value_type = ? AND value_int = ? AND COALESCE( value_real, 0 ) = ?'
 
-            if value is None:
-
-                conditions.append( f'{column} IS NULL' )
-
-            else:
-
-                conditions.append( f'{column} = ?' )
-                params.append( value )
-
-        comparison = ' AND '.join( conditions )
-
-        if operator == '=':
-
-            sql += f' AND ( {comparison} )'
+            comparison_params = [ packed.value_type, packed.value_int, kv_value.timestamp_micros or 0 ]
 
         else:
 
-            sql += f' AND NOT ( {comparison} )'
+            conditions = [ 'value_type = ?' ]
+            params.append( packed.value_type )
+
+            for column in ( 'value_int', 'value_real', 'value_text', 'value_blob' ):
+
+                value = getattr( packed, column )
+
+                if value is None:
+
+                    conditions.append( f'{column} IS NULL' )
+
+                else:
+
+                    conditions.append( f'{column} = ?' )
+                    params.append( value )
+
+            comparison = ' AND '.join( conditions )
+
+            comparison_params = None
+
+        if operator == '=':
+
+            if comparison_params is not None:
+
+                sql += f' AND ( {comparison} )'
+                params.extend( comparison_params )
+
+            else:
+
+                sql += f' AND ( {comparison} )'
+
+        else:
+
+            if comparison_params is not None:
+
+                sql += f' AND NOT ( {comparison} )'
+                params.extend( comparison_params )
+
+            else:
+
+                sql += f' AND NOT ( {comparison} )'
 
     elif operator in ( '<', '<=', '>', '>=' ):
 
@@ -364,13 +473,39 @@ def FindHashes( connection, key: str, operator: str = 'exists', kv_value: KVType
             column = 'value_real'
             params.append( packed.value_real )
 
+            sql += f' AND value_type = ? AND {column} {operator} ?'
+            params.insert( 1, packed.value_type )
+
+        elif kv_value.value_type == KVTypes.KVValueType.TIMESTAMP:
+
+            # ordering over ( seconds, fraction ): a threshold with a
+            # fraction ('>= 10:00:00.5') means what it says -- the OR
+            # form is the row-value comparison ( a, b ) >= ( x, y )
+            # written out, so it works on every sqlite
+
+            seconds = packed.value_int
+            micros = kv_value.timestamp_micros or 0
+
+            fraction_compare = f'COALESCE( value_real, 0 ) {operator} ?'
+
+            if operator in ( '>', '>=' ):
+
+                sql += ' AND value_type = ? AND ( value_int > ? OR ( value_int = ? AND ' + fraction_compare + ' ) )'
+
+            else:
+
+                sql += ' AND value_type = ? AND ( value_int < ? OR ( value_int = ? AND ' + fraction_compare + ' ) )'
+
+            params.extend( [ seconds, seconds, micros ] )
+            params.insert( 1, packed.value_type )
+
         else:
 
             column = 'value_int'
             params.append( packed.value_int )
 
-        sql += f' AND value_type = ? AND {column} {operator} ?'
-        params.insert( 1, packed.value_type )
+            sql += f' AND value_type = ? AND {column} {operator} ?'
+            params.insert( 1, packed.value_type )
 
     else:
 
@@ -462,27 +597,73 @@ def RemoveValues( connection, hashes, key: str ) -> int:
 
         deleted += cursor.rowcount
 
-    _PurgeUnusedKeys( connection )
+    # only this key can have become unused -- one index probe, not a
+    # full purge scan
+
+    _PurgeKeysIfUnused( connection, ( key_id, ) )
 
     return deleted
+
+
+def _DeleteEntriesForHashes( connection, chunk ) -> tuple:
+    """DELETE one chunk of hashes, answering ( rows_deleted, key_ids
+    their rows carried ) so the caller can purge exactly those keys.
+
+    Prefers sqlite's RETURNING (3.35+, 2021 -- the delete hands the
+    key ids out for free); on older sqlite a DISTINCT pre-pass over the
+    primary key collects them before the delete.
+    """
+
+    placeholders = ', '.join( '?' * len( chunk ) )
+
+    hash_params = [ bytes( h ) for h in chunk ]
+
+    try:
+
+        cursor = connection.execute(
+            f'DELETE FROM kvmeta_entries WHERE hash IN ( {placeholders} ) RETURNING key_id;',
+            hash_params
+        )
+
+        rows = [ row[ 0 ] for row in cursor ]
+
+        return ( len( rows ), set( rows ) )
+
+    except sqlite3.OperationalError:
+
+        pass # no RETURNING on this sqlite -- use the pre-pass
+
+    affected = {
+        row[ 0 ]
+        for row in connection.execute(
+            f'SELECT DISTINCT key_id FROM kvmeta_entries WHERE hash IN ( {placeholders} );',
+            hash_params
+        )
+    }
+
+    cursor = connection.execute(
+        f'DELETE FROM kvmeta_entries WHERE hash IN ( {placeholders} );',
+        hash_params
+    )
+
+    return ( cursor.rowcount, affected )
 
 
 def RemoveAllForHashes( connection, hashes ) -> int:
 
     deleted = 0
 
+    affected_key_ids: set = set()
+
     for chunk in _ChunkSequence( hashes, HXC.KV_WRITE_BATCH_SIZE ):
 
-        placeholders = ', '.join( '?' * len( chunk ) )
+        ( chunk_deleted, chunk_keys ) = _DeleteEntriesForHashes( connection, chunk )
 
-        cursor = connection.execute(
-            f'DELETE FROM kvmeta_entries WHERE hash IN ( {placeholders} );',
-            [ bytes( h ) for h in chunk ]
-        )
+        deleted += chunk_deleted
 
-        deleted += cursor.rowcount
+        affected_key_ids.update( chunk_keys )
 
-    _PurgeUnusedKeys( connection )
+    _PurgeKeysIfUnused( connection, affected_key_ids )
 
     return deleted
 

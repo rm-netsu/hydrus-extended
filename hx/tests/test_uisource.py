@@ -259,9 +259,13 @@ class TestUISources( unittest.TestCase ):
 
         source = _UI_SOURCES[ 'HXOptionsPages.py' ]
 
-        # the extended page offers every place a flat/tree choice
+        # 0.8.0: the tag presentation page holds the per-place choices
+        # (moved off the 'extended' page), the indent width and the
+        # start-collapsed option
 
         self.assertIn( 'class ExtendedOptionsPanel', source )
+
+        self.assertIn( 'class TagPresentationOptionsPanel', source )
 
         self.assertIn( 'ClientGUICommon.BetterChoice(', source )
 
@@ -270,11 +274,27 @@ class TestUISources( unittest.TestCase ):
         # UpdateOptions persists through the tag-tree module (so the
         # live lists refresh too), never by writing storage directly
 
-        update_options = source.split( 'class ExtendedOptionsPanel' )[1].split( '\nclass ' )[0].split( 'def UpdateOptions' )[1]
+        update_options = source.split( 'class TagPresentationOptionsPanel' )[1].split( '\nclass ' )[0].split( 'def UpdateOptions' )[1]
 
         self.assertIn( 'HXTagListTrees.SetDisplayMode( location_key, mode )', update_options )
 
-        self.assertNotIn( 'HXUISettings', update_options )
+        self.assertIn( 'HXTagListTrees.SetIndentStepChars(', update_options )
+
+        self.assertIn( 'HXTagListTrees.SetStartCollapsed(', update_options )
+
+        self.assertNotIn( 'HXUISettings.SetUISetting', update_options )
+
+        # the extended page is the about blurb now
+
+        extended_update = source.split( 'class ExtendedOptionsPanel' )[1].split( '\nclass ' )[0].split( 'def UpdateOptions' )[1]
+
+        self.assertIn( 'pass', extended_update )
+
+        # the kvmeta page holds the timestamp display zone (0.8.0)
+
+        self.assertIn( "KVMETA_ZONE_SETTING = 'kvmeta_timestamp_zone_v1'", source )
+
+        self.assertIn( 'KVTimeZones.SetDisplayZone( zone )', source )
 
         # the panels follow the upstream OptionsPagePanel protocol
 
@@ -309,6 +329,22 @@ class TestUISources( unittest.TestCase ):
         self.assertIn( 'FRAMEWORK_PAGE_NAME = \'extended\'', source )
 
         self.assertIn( 'HXOptionsPages.ExtendedOptionsPanel( self._listbook )', source )
+
+        # 0.8.0: the tag presentation page, named after the native one
+
+        self.assertIn( "TAG_PRESENTATION_PAGE_NAME = 'tag presentation'", source )
+
+        self.assertIn( 'HXOptionsPages.TagPresentationOptionsPanel( self._listbook )', source )
+
+        # and the search box sits above the listbook now
+
+        vbox_build = source.split( 'vbox = QP.VBoxLayout()' )[1]
+
+        self.assertLess(
+            vbox_build.index( 'self._options_search' ),
+            vbox_build.index( 'self._listbook' ),
+            'the options search box must be laid out above the listbook'
+        )
 
         self.assertIn( 'HXSettingsSections.GetServiceSettingsPageRegistrations()', source )
 
@@ -665,6 +701,52 @@ class TestUISources( unittest.TestCase ):
         for patch_text in ( patch_0016, patch_0021 ):
 
             self.assertIn( '# added by Hydrus Extended', patch_text )
+
+
+    def test_every_patch_hook_name_exists_in_HXHooks( self ):
+
+        # 0.8.0: a leftover patch once called
+        # HXHooks.AddOptionsDialogPages, a function that does not exist
+        # -- every patch applies cleanly, so the assembled tree happily
+        # shipped a native options dialog that would crash on open.
+        # Every 'hx.HXHooks.<name>(' a patch references must be a real
+        # attribute of the hooks module.
+
+        repo_root = pathlib.Path( __file__ ).parent.parent.parent
+
+        patches_dir = repo_root / 'patches'
+
+        if not patches_dir.is_dir():
+
+            self.skipTest( 'no patches/ directory in this tree (assembled build)' )
+
+        hooks_source = ( repo_root / 'hx' / 'HXHooks.py' ).read_text( encoding = 'utf-8' )
+
+        defined_names = set( re.findall( r'^def ([A-Za-z_][A-Za-z0-9_]*)\(', hooks_source, flags = re.MULTILINE ) )
+
+        self.assertGreater( len( defined_names ), 10, 'could not read the HXHooks definitions' )
+
+        hook_call_re = re.compile( r'hx\.HXHooks\.([A-Za-z_][A-Za-z0-9_]*)\s*\(' )
+
+        checked = 0
+
+        for patch_path in sorted( patches_dir.glob( '*.patch' ) ):
+
+            patch_text = patch_path.read_text( encoding = 'utf-8' )
+
+            for match in hook_call_re.finditer( patch_text ):
+
+                hook_name = match.group( 1 )
+
+                checked += 1
+
+                self.assertIn(
+                    hook_name,
+                    defined_names,
+                    f'{patch_path.name}: calls hx.HXHooks.{hook_name}, which does not exist in hx/HXHooks.py'
+                )
+
+        self.assertGreater( checked, 20, 'expected the patches to call more than a handful of hooks' )
 
 
 if __name__ == '__main__':

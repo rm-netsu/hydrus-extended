@@ -34,7 +34,7 @@ class _FrameworkServiceShim:
 
     SERVICE_NAME = HXC.FRAMEWORK_SERVICE_NAME
     SERVICE_VERSION = HX_VERSION
-    SCHEMA_VERSION = 1
+    SCHEMA_VERSION = 2
 
     @classmethod
     def GetMigrations( cls ) -> tuple:
@@ -48,8 +48,21 @@ class _FrameworkServiceShim:
                 );
             ''' )
 
+        def migrate_v2_ui_settings( connection ):
+            """0.8.0: the ui settings move from one JSON blob under the
+            'ui_settings_v1' global flag to per-key rows in
+            hx_ui_settings (see HXUISettingsDB) -- one row per setting,
+            writes touch only their own keys."""
+
+            from hx.framework import HXUISettingsDB
+
+            HXUISettingsDB.EnsureTable( connection )
+
+            HXUISettingsDB.MigrateFromLegacyBlob( connection )
+
         return (
             ( 1, create_v1 ),
+            ( 2, migrate_v2_ui_settings ),
         )
 
     @classmethod
@@ -129,6 +142,19 @@ class HXManager:
         if not self._started:
 
             return
+
+        # anything a dialog left pending goes to disk before the worker
+        # stops (HXUISettings keeps a small write-behind buffer)
+
+        try:
+
+            from hx.ui import HXUISettings
+
+            HXUISettings.FlushUISettings()
+
+        except Exception:
+
+            traceback.print_exc()
 
         for service in self._services.values():
 
@@ -244,6 +270,44 @@ class HXManager:
         except Exception as e:
 
             print( f'Hydrus Extended: could not write flag {key!r}: {e}' )
+
+    # --- ui settings (per-key rows in hx_ui_settings, 0.8.0) ---
+
+    def ReadUISetting( self, key: str ) -> str | None:
+        """The raw JSON document of one ui setting (None when absent)."""
+
+        from hx.framework import HXUISettingsDB
+
+        try:
+
+            return self._db.ReadSync( HXC.FRAMEWORK_SERVICE_NAME, HXUISettingsDB.GetValue, key )
+
+        except Exception as e:
+
+            print( f'Hydrus Extended: could not read ui setting {key!r}: {e}' )
+
+            return None
+
+    def WriteUISettings( self, key_to_json: dict ) -> None:
+        """Upsert ui setting rows asynchronously (one tiny write job;
+        the single db worker serialises them, so nothing is lost)."""
+
+        from hx.framework import HXUISettingsDB
+
+        try:
+
+            self._db.Write( HXC.FRAMEWORK_SERVICE_NAME, HXUISettingsDB.SetValues, key_to_json )
+
+        except Exception as e:
+
+            print( f'Hydrus Extended: could not write ui settings: {e}' )
+
+    def WriteUISettingsSync( self, key_to_json: dict ) -> None:
+        """The blocking variant -- the shutdown flush uses it."""
+
+        from hx.framework import HXUISettingsDB
+
+        self._db.WriteSync( HXC.FRAMEWORK_SERVICE_NAME, HXUISettingsDB.SetValues, key_to_json )
 
     # --- service change events ---
 

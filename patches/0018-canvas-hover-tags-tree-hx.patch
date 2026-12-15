@@ -3,7 +3,7 @@
 # Part of the thin-fork patch layer over upstream hydrus (v698).
 # Applies to: hydrus/client/gui/canvas/ClientGUICanvasHoverFrames.py
 # Purpose: give the media viewer's tags hover window listbox its
-# namespace-tree controller (options dialog, 'extended' page:
+# namespace-tree controller (options dialog, 'tag presentation' page:
 # 'media viewer tag list' -- flat list by default).
 #
 # This patch only adds a guarded hook into `hx` (Hydrus Extended). All
@@ -21,7 +21,7 @@
          self._tags = ClientGUIListBoxes.ListBoxTagsMediaHoverFrame( self, self._canvas_key, location_context )
          
 +        # added by Hydrus Extended -- this tag list can be a namespace tree
-+        # (options dialog, 'extended' page: 'media viewer tag list')
++        # (options dialog, 'tag presentation' page: 'media viewer tag list')
 +        import hx
 +        
 +        hx.HXHooks.SetTagsListBoxTreeLocation( self._tags, 'media_viewer' )

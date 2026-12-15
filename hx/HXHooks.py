@@ -514,6 +514,49 @@ def HandleListBoxClick( listbox, event ) -> bool:
         return False
 
 
+def GetListBoxTermCount( listbox ):
+    """Patch hook (ListBox.GetNumTerms): how many real terms the list
+    holds -- namespace grouping rows are not tags, and collapsed
+    branches still count. Returns None for every listbox without a
+    tree controller (the caller then uses its own len())."""
+
+    controller = _GetTreeController( listbox )
+
+    if controller is None:
+
+        return None
+
+    try:
+
+        return controller.GetRealTermCount()
+
+    except Exception:
+
+        traceback.print_exc()
+
+        return None
+
+
+def AddTagTreeMenuItems( listbox, menu ) -> None:
+    """Patch hook (ListBoxTags.ShowMenuFromSignal, just before the menu
+    pops): 'expand all' / 'collapse all' commands when this listbox is
+    currently a namespace tree."""
+
+    controller = _GetTreeController( listbox )
+
+    if controller is None:
+
+        return
+
+    def work():
+
+        from hx.ui import HXUIActions
+
+        HXUIActions.AddTagTreeMenuItems( listbox, menu, controller )
+
+    _SafeCall( 'tag tree menu', work )
+
+
 def AdjustListBoxRowTexts( listbox, term, rows ) -> None:
     """Patch hook (ListBox._Redraw, right after _GetRowsOfTextsAndColours):
     in namespace-tree mode the namespace is already the grouping row

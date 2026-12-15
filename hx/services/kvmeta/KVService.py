@@ -1,6 +1,6 @@
 # Hydrus Extended — WTFPL
 
-"""The KVMeta service (v0.1.0).
+"""The KVMeta service (v0.2.0).
 
 Arbitrary typed key-value metadata attached to files by sha256 hash.
 Data lives in `<db dir>/kvmeta.ext-service.db`, fully separate from the

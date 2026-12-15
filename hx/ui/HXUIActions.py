@@ -171,6 +171,29 @@ def _LaunchNullipotentDialog( win, title: str, frame_key: str, panel_factory ):
         dlg.exec()
 
 
+def EnsureKVMetaTimestampZoneLoaded() -> None:
+    """Read the kvmeta timestamp display-zone setting (options -> kvmeta)
+    once and apply it to KVTimeZones -- every display path
+    (KVValue.ToDisplayString, the manage dialog's date picker) reads
+    that module global; 'utc' until this runs, which is the headless /
+    first-run default.
+
+    Called when a kvmeta dialog opens and when the options commit, so a
+    setting change reaches everything without a restart.
+    """
+
+    try:
+
+        from hx.services.kvmeta import KVTimeZones
+        from hx.ui.HXOptionsPages import GetKVMetaTimestampZone
+
+        KVTimeZones.SetDisplayZone( GetKVMetaTimestampZone() )
+
+    except Exception:
+
+        pass # a display preference must never break a dialog
+
+
 def LaunchManageKVMetaDialog( win, medias ) -> None:
 
     """Media 'manage' menu action: edit kvmeta for the current selection."""
@@ -201,6 +224,8 @@ def LaunchManageKVMetaDialog( win, medias ) -> None:
 
     from hx.ui import HXDialogManageKVMeta
 
+    EnsureKVMetaTimestampZoneLoaded()
+
     def factory( dlg ):
 
         return HXDialogManageKVMeta.ManageKVMetaPanel( dlg, kvmeta, hashes )
@@ -217,6 +242,8 @@ def LaunchKVMetaBrowser( win ) -> None:
         return
 
     from hx.ui import HXDialogKVMetaBrowser
+
+    EnsureKVMetaTimestampZoneLoaded()
 
     def factory( dlg ):
 
@@ -337,6 +364,52 @@ def AddTagWikiMenuItems( listbox, menu, tag ) -> None:
             LaunchTagWikiPage,
             listbox,
             tag
+        )
+
+    except Exception:
+
+        pass # must never break the tag context menu
+
+
+def AddTagTreeMenuItems( listbox, menu, controller ) -> None:
+
+    """Called from HXHooks while a tag listbox context menu is built:
+    the expand-all / collapse-all commands for a listbox that is
+    currently a namespace tree (flat lists see nothing)."""
+
+    try:
+
+        from hx.ui import HXTagListTrees
+
+        if controller.GetDisplayMode() != HXTagListTrees.MODE_TREE:
+
+            return
+
+        # any collapsible branch at all?
+
+        has_grouping_rows = any(
+            isinstance( term, HXTagListTrees.HXNamespaceListTerm )
+            for term in listbox._ordered_terms
+        )
+
+        if not has_grouping_rows:
+
+            return
+
+        ClientGUIMenus.AppendSeparator( menu )
+
+        ClientGUIMenus.AppendMenuItem(
+            menu,
+            'expand all namespaces',
+            'Expand every namespace branch of this tag tree.',
+            controller.ExpandAll
+        )
+
+        ClientGUIMenus.AppendMenuItem(
+            menu,
+            'collapse all namespaces',
+            'Collapse every namespace branch of this tag tree.',
+            controller.CollapseAll
         )
 
     except Exception:

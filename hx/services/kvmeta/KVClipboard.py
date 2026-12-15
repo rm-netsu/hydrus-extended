@@ -40,6 +40,7 @@ from hx.services.kvmeta.KVTypes import KVValue
 from hx.services.kvmeta.KVTypes import KVValueType
 from hx.services.kvmeta.KVTypes import JSONValueToValue
 from hx.services.kvmeta.KVTypes import NAME_TYPE_LOOKUP
+from hx.services.kvmeta.KVTypes import ParseTimestampValueFromText
 from hx.services.kvmeta.KVTypes import ParseValueFromText
 from hx.services.kvmeta.KVTypes import ValidateAndNormaliseKey
 from hx.services.kvmeta.KVTypes import ValueToJSONValue
@@ -213,6 +214,13 @@ def InferValueFromText( text: str ) -> KVValue:
     for value_type in INFERENCE_ORDER:
 
         try:
+
+            if value_type is KVValueType.TIMESTAMP:
+
+                # the full parse: a fraction and/or an explicit zone
+                # ('2026-12-11 10:00:00.5 EST') survives inference
+
+                return ParseTimestampValueFromText( text )
 
             return KVValue( value_type, ParseValueFromText( value_type, text ) )
 

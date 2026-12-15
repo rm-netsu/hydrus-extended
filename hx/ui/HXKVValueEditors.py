@@ -7,6 +7,8 @@ One editor widget per KVValueType, all sharing the same tiny interface:
     SetValue( raw )    prefill the editor with an existing value
     GetValue()         the raw value; raises KVTypes.KVValueTypeError
     Clear()            empty the editor
+    SetValue/GetValue  timestamps additionally carry an optional
+                       explicit zone and microsecond fraction
     IsEmpty()          True while nothing has been entered yet
     valueEdited        Signal, emitted whenever the user changes anything
 
@@ -14,8 +16,12 @@ One editor widget per KVValueType, all sharing the same tiny interface:
                QSpinBox only handles 32-bit ints)
     float      double spinner that accepts scientific notation and inf
     string     multi-line text edit with a utf-8 byte counter
-    timestamp  utc QDateTimeEdit (+ calendar popup, 'now' button) with a
-               'raw' fallback line edit for unix seconds / ISO 8601
+    timestamp  QDateTimeEdit (+ calendar popup, 'now' button) in the
+               effective zone -- the value's stored zone, else the display-zone
+               setting -- plus an optional microsecond fraction field and
+               an explicit-zone choice, with a 'raw' fallback line edit for
+               unix seconds (fractions allowed) / ISO 8601 (a zone suffix
+               like ' EST' is kept with the value)
     uuid       line edit with validation and a 'generate' button
     boolean    true/false choice
 
@@ -34,6 +40,7 @@ import uuid as uuid_module
 from qtpy import QtCore as QC
 from qtpy import QtGui as QG
 from qtpy import QtWidgets as QW
+
 
 from hx import HXConstants as HXC
 from hx.services.kvmeta import KVTypes
@@ -361,11 +368,45 @@ class BooleanEditor( QW.QWidget ):
         return False
 
 
-class TimestampEditor( QW.QWidget ):
-    """UTC datetime editor with a raw-seconds/ISO fallback.
+class _SimpleZoneChoice( QW.QComboBox ):
+    """A tiny QComboBox with the SetValue / GetValue pair the editors
+    use: data-based, like hydrus' BetterChoice, but kept local so this
+    module stays free of hydrus imports and headless-testable.
+    """
 
-    Values that QDateTimeEdit cannot represent (year outside 1..9999)
-    automatically switch to the raw line edit.
+    def SetValue( self, value ):
+
+        for index in range( self.count() ):
+
+            if self.itemData( index ) == value:
+
+                self.setCurrentIndex( index )
+
+                return
+
+        if self.count() > 0:
+
+            self.setCurrentIndex( 0 )
+
+    def GetValue( self ):
+
+        return self.currentData()
+
+class TimestampEditor( QW.QWidget ):
+    """Datetime editor with optional fraction + explicit zone (0.8.0).
+
+    The date-time picker shows the wall clock in the *effective zone*:
+    the value's own stored zone when it has one, else the global
+    display-zone setting (UTC headless). A separate zone choice stores an
+    explicit zone with the value ('UTC', 'GMT+3', 'EST', ...); a small
+    fraction field ('.ffffff', up to 6 digits) stores microseconds.
+    'now' fills the current time in the effective zone.
+
+    Values outside years 1-9999 switch to the raw line edit, which parses
+    everything ``KVTypes.ParseTimestampValueFromText`` does (unix seconds
+    with fractions, ISO 8601 with offsets / named zones). The editor takes
+    and answers full KVValues (a plain int still works and means whole
+    seconds without extras).
     """
 
     valueEdited = QC.Signal()
@@ -377,42 +418,166 @@ class TimestampEditor( QW.QWidget ):
         self._min_dt = QC.QDateTime( QC.QDate( 1, 1, 1 ), QC.QTime( 0, 0, 0 ), QC.Qt.TimeSpec.UTC )
         self._max_dt = QC.QDateTime( QC.QDate( 9999, 12, 31 ), QC.QTime( 23, 59, 59 ), QC.Qt.TimeSpec.UTC )
 
+        from hx.services.kvmeta import KVTimeZones
+
+        self._zone_choice = _SimpleZoneChoice( self )
+
+        self._zone_choice.addItem( 'no explicit zone (display setting)', None )
+
+        self._zone_choice.addItem( 'UTC', 'UTC' )
+
+        for zone in KVTimeZones.GetNamedZones():
+
+            if zone == 'UTC':
+
+                continue
+
+            self._zone_choice.addItem( zone, zone )
+
+        for gmt in KVTimeZones.GetGMTOffsetChoices():
+
+            self._zone_choice.addItem( gmt, gmt )
+
+        self._zone_choice.SetValue( None )
+
+        self._zone_choice.setToolTip( 'Store an explicit time zone with this value (it is shown with it and round-trips through copy / export). Without one the value renders in the display zone from the kvmeta options.' )
+
+        self._zone_choice.currentIndexChanged.connect( self._ZoneChoiceChanged )
+
         #
 
         self._datetime_edit = QW.QDateTimeEdit( self )
-        self._datetime_edit.setTimeSpec( QC.Qt.TimeSpec.UTC )
-        self._datetime_edit.setDisplayFormat( 'yyyy-MM-dd HH:mm:ss' )
         self._datetime_edit.setCalendarPopup( True )
+        self._datetime_edit.setDisplayFormat( 'yyyy-MM-dd HH:mm:ss' )
+
+        # the edit itself always runs in utc and holds the zone's wall
+        # time; the offset is applied on the way in / out (portable
+        # across qt5 / qt6 -- no setOffsetFromUtc / setTimeZone dance)
+
+        self._datetime_edit.setTimeSpec( QC.Qt.TimeSpec.UTC )
         self._datetime_edit.setDateTimeRange( self._min_dt, self._max_dt )
-        self._datetime_edit.setDateTime( QC.QDateTime.currentDateTimeUtc() )
         self._datetime_edit.dateTimeChanged.connect( lambda dt: self.valueEdited.emit() )
 
         self._now_button = QW.QPushButton( 'now', self )
-        self._now_button.setToolTip( 'Set the timestamp to the current time (UTC).' )
+        self._now_button.setToolTip( 'Set the timestamp to the current time in the effective zone.' )
         self._now_button.clicked.connect( self._NowClicked )
 
+        #
+
+        self._fraction_edit = QW.QLineEdit( self )
+        self._fraction_edit.setPlaceholderText( '.ffffff' )
+        self._fraction_edit.setFixedWidth( self._fraction_edit.fontMetrics().horizontalAdvance( '0' ) * 10 )
+        self._fraction_edit.setToolTip( 'An optional fractional-seconds part, up to 6 digits (milliseconds, microseconds). Empty = no fraction.' )
+        self._fraction_edit.textChanged.connect( lambda text: self.valueEdited.emit() )
+
+        self._fraction_label = QW.QLabel( 'fraction', self )
+
+        #
+
         self._raw_edit = QW.QLineEdit( self )
-        self._raw_edit.setPlaceholderText( 'unix seconds or ISO 8601 (utc assumed)' )
+        self._raw_edit.setPlaceholderText( 'unix seconds (fraction ok) or ISO 8601 (zone kept)' )
         self._raw_edit.textChanged.connect( lambda text: self.valueEdited.emit() )
 
         self._raw_toggle = QW.QPushButton( 'raw', self )
         self._raw_toggle.setCheckable( True )
-        self._raw_toggle.setToolTip( 'Toggle between the date picker and raw entry (unix seconds or ISO 8601), for values outside years 1-9999.' )
+        self._raw_toggle.setToolTip( 'Toggle between the date picker and raw entry (unix seconds with fractions / ISO 8601 with zones), for values outside years 1-9999.' )
         self._raw_toggle.toggled.connect( self._RawToggled )
 
         #
 
-        hbox = QW.QHBoxLayout( self )
-        hbox.setContentsMargins( 0, 0, 0, 0 )
-        hbox.addWidget( self._raw_edit )
-        hbox.addWidget( self._datetime_edit )
-        hbox.addWidget( self._now_button )
-        hbox.addStretch( 1 )
-        hbox.addWidget( self._raw_toggle )
+        picker_row = QW.QWidget( self )
+
+        picker_hbox = QW.QHBoxLayout( picker_row )
+
+        picker_hbox.setContentsMargins( 0, 0, 0, 0 )
+
+        picker_hbox.addWidget( self._datetime_edit )
+        picker_hbox.addWidget( self._now_button )
+        picker_hbox.addStretch( 1 )
+
+        extras_row = QW.QWidget( self )
+
+        extras_hbox = QW.QHBoxLayout( extras_row )
+
+        extras_hbox.setContentsMargins( 0, 0, 0, 0 )
+
+        extras_hbox.addWidget( self._fraction_edit )
+        extras_hbox.addWidget( self._fraction_label )
+        extras_hbox.addStretch( 1 )
+        extras_hbox.addWidget( self._zone_choice )
+        extras_hbox.addWidget( self._raw_toggle )
+
+        vbox = QW.QVBoxLayout( self )
+
+        vbox.setContentsMargins( 0, 0, 0, 0 )
+
+        vbox.addWidget( picker_row )
+        vbox.addWidget( extras_row )
+        vbox.addWidget( self._raw_edit )
 
         self._ApplyRawMode( False )
 
         self.setFocusProxy( self._datetime_edit )
+
+    # --- zone handling ---
+
+    def _EffectiveZone( self ) -> str:
+        """The zone the picker shows wall time in: the chosen explicit
+        zone, else the global display setting."""
+
+        from hx.services.kvmeta import KVTimeZones
+
+        chosen = self._zone_choice.GetValue()
+
+        if isinstance( chosen, str ) and chosen:
+
+            canonical = KVTimeZones.ParseTimeZone( chosen )
+
+            if canonical is not None:
+
+                return canonical
+
+        return KVTimeZones.GetEffectiveZone( None )
+
+    def _ZoneOffsetSeconds( self ) -> int:
+
+        from hx.services.kvmeta import KVTimeZones
+
+        zone = self._EffectiveZone()
+
+        if zone == KVTimeZones.SYSTEM_LOCAL_ZONE:
+
+            return KVTimeZones.GetSystemLocalOffsetSeconds()
+
+        offset = KVTimeZones.GetZoneOffsetSeconds( zone )
+
+        return offset if offset is not None else 0
+
+    def _SetPickerToSeconds( self, seconds: int ) -> None:
+        """Show `seconds` in the picker, wall time in the effective zone.
+
+        The edit holds the wall clock as a plain utc QDateTime; the
+        zone's offset is added on the way in and subtracted on the way
+        out, so the picker needs no zone support at all.
+        """
+
+        offset = self._ZoneOffsetSeconds()
+
+        self._datetime_edit.setDateTime(
+            QC.QDateTime.fromSecsSinceEpoch( int( seconds ) + offset, QC.Qt.TimeSpec.UTC )
+        )
+
+    def _PickerSeconds( self ) -> int:
+
+        return int( self._datetime_edit.dateTime().toSecsSinceEpoch() ) - self._ZoneOffsetSeconds()
+
+    def _ZoneChoiceChanged( self ) -> None:
+        """The explicit-zone choice changed. The picker holds the wall
+        time as typed and is only re-interpreted under the new offset
+        (data-entry semantics -- the fields say what they say, in the
+        chosen zone), so the shown time simply stays."""
+
+        self.valueEdited.emit()
 
     # --- mode handling ---
 
@@ -421,6 +586,9 @@ class TimestampEditor( QW.QWidget ):
         self._raw_edit.setVisible( raw )
         self._datetime_edit.setVisible( not raw )
         self._now_button.setVisible( not raw )
+        self._fraction_edit.setVisible( not raw )
+        self._fraction_label.setVisible( not raw )
+        self._zone_choice.setVisible( not raw )
 
         if raw:
 
@@ -440,7 +608,7 @@ class TimestampEditor( QW.QWidget ):
 
         self._raw_toggle.setChecked( False )
 
-        self._datetime_edit.setDateTime( QC.QDateTime.currentDateTimeUtc() )
+        self._SetPickerToSeconds( int( QC.QDateTime.currentDateTimeUtc().toSecsSinceEpoch() ) )
 
     def _InDateTimeRange( self, raw: int ) -> bool:
 
@@ -448,23 +616,66 @@ class TimestampEditor( QW.QWidget ):
 
         return dt.isValid() and dt >= self._min_dt and dt <= self._max_dt
 
+    # --- fraction ---
+
+    def _FractionMicros( self ):
+
+        text = self._fraction_edit.text().strip().lstrip( '.' )
+
+        if not text:
+
+            return None
+
+        if not text.isdigit() or len( text ) > 6:
+
+            raise KVTypes.KVValueTypeError( "The fraction must be 1-6 digits (e.g. '5' = .500000 seconds)." )
+
+        return int( ( text + '000000' )[ : 6 ] )
+
     # --- editor interface ---
 
     def SetValue( self, raw ):
+        """Accepts a whole-seconds int (no extras) or a full KVValue."""
 
-        if self._InDateTimeRange( raw ):
+        kv_value = raw if isinstance( raw, KVTypes.KVValue ) else KVTypes.KVValue( KVTypes.KVValueType.TIMESTAMP, raw )
+
+        if kv_value.value_type != KVTypes.KVValueType.TIMESTAMP:
+
+            raise KVTypes.KVValueTypeError( 'The timestamp editor only takes timestamp values.' )
+
+        if self._InDateTimeRange( kv_value.value ):
 
             self._raw_toggle.setChecked( False )
 
-            self._datetime_edit.setDateTime( QC.QDateTime.fromSecsSinceEpoch( raw, QC.Qt.TimeSpec.UTC ) )
+            self._zone_choice.SetValue( kv_value.timestamp_tz )
+
+            self._SetPickerToSeconds( kv_value.value )
+
+            fraction_text = ''
+
+            if kv_value.timestamp_micros is not None:
+
+                fraction_text = f'{kv_value.timestamp_micros:06d}'.rstrip( '0' )
+
+            self._fraction_edit.setText( fraction_text )
 
         else:
 
             self._raw_toggle.setChecked( True )
 
-            self._raw_edit.setText( str( raw ) )
+            text = str( kv_value.value )
 
-    def GetValue( self ) -> int:
+            if kv_value.timestamp_micros is not None:
+
+                text += f'.{kv_value.timestamp_micros:06d}'.rstrip( '0' )
+
+            if kv_value.timestamp_tz is not None:
+
+                text += f' {kv_value.timestamp_tz}'
+
+            self._raw_edit.setText( text )
+
+    def GetValue( self ) -> KVTypes.KVValue:
 
         if self._raw_toggle.isChecked():
 
@@ -474,22 +685,34 @@ class TimestampEditor( QW.QWidget ):
 
                 raise KVTypes.KVValueTypeError( 'Please enter a timestamp (unix seconds or ISO 8601).' )
 
-            return KVTypes.ParseValueFromText( KVTypes.KVValueType.TIMESTAMP, text )
+            return KVTypes.ParseTimestampValueFromText( text )
 
-        return int( self._datetime_edit.dateTime().toSecsSinceEpoch() )
+        return KVTypes.KVValue(
+            KVTypes.KVValueType.TIMESTAMP,
+            self._PickerSeconds(),
+            timestamp_tz = self._zone_choice.GetValue(),
+            timestamp_micros = self._FractionMicros()
+        )
 
     def Clear( self ):
 
         self._raw_toggle.setChecked( False )
 
-        self._datetime_edit.setDateTime( QC.QDateTime.currentDateTimeUtc() )
+        self._zone_choice.SetValue( None )
+
+        self._SetPickerToSeconds( int( QC.QDateTime.currentDateTimeUtc().toSecsSinceEpoch() ) )
+
+        self._fraction_edit.clear()
 
         self._raw_edit.clear()
 
     def IsEmpty( self ) -> bool:
 
-        return self._raw_toggle.isChecked() and self._raw_edit.text().strip() == ''
+        if not self._raw_toggle.isChecked():
 
+            return False # the picker always holds a value
+
+        return self._raw_edit.text().strip() == ''
 
 class UuidEditor( QW.QWidget ):
     """Uuid line edit with live validation and a random-uuid button."""
@@ -685,11 +908,31 @@ class KVValueEditorStack( QW.QStackedWidget ):
 
         self.SetType( kv_value.value_type )
 
-        self._editors[ kv_value.value_type ].SetValue( kv_value.value )
+        editor = self._editors[ kv_value.value_type ]
+
+        if kv_value.value_type == KVTypes.KVValueType.TIMESTAMP:
+
+            # the timestamp editor takes the whole value (zone + fraction)
+
+            editor.SetValue( kv_value )
+
+        else:
+
+            editor.SetValue( kv_value.value )
 
     def GetValue( self ) -> KVTypes.KVValue:
 
-        return KVTypes.KVValue( self.GetType(), self._editors[ self.GetType() ].GetValue() )
+        value_type = self.GetType()
+
+        editor = self._editors[ value_type ]
+
+        if value_type == KVTypes.KVValueType.TIMESTAMP:
+
+            # already a full KVValue (zone + fraction)
+
+            return editor.GetValue()
+
+        return KVTypes.KVValue( value_type, editor.GetValue() )
 
     def Clear( self ):
 

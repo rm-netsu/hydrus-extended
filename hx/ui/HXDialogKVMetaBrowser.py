@@ -31,6 +31,7 @@ from hydrus.client.gui.widgets import ClientGUICommon
 
 from hx import HXBootstrap
 from hx.services.kvmeta import KVTypes
+from hx.ui import HXUISettings
 
 TREE_ROLE_FULL_KEY = QC.Qt.ItemDataRole.UserRole
 
@@ -63,6 +64,10 @@ class KVMetaBrowserPanel( ClientGUIScrolledPanels.ResizingScrolledPanel ):
         ( min_width, min_height ) = ClientGUIFunctions.ConvertTextToPixels( self._tree, ( 96, 20 ) )
 
         self._tree.setMinimumSize( min_width, min_height )
+
+        # 0.8.0: remembered column widths (per-key ui settings rows)
+
+        HXUISettings.RestoreColumnWidths( self._tree, 'kvmeta_browser_column_widths_v1' )
 
         self._stats_label = ClientGUICommon.BetterStaticText( self, '' )
         self._stats_label.setWordWrap( True )
@@ -118,6 +123,14 @@ class KVMetaBrowserPanel( ClientGUIScrolledPanels.ResizingScrolledPanel ):
         if manager is not None:
 
             manager.RemoveKVMetaListener( self._KVMetaChanged )
+
+        # 0.8.0: the column widths the user leaves are remembered
+
+        updates = {}
+
+        HXUISettings.SaveColumnWidths( self._tree, 'kvmeta_browser_column_widths_v1', updates )
+
+        HXUISettings.UpdateUISettings( updates )
 
 
     # --- data ---

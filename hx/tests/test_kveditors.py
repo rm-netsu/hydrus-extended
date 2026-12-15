@@ -195,10 +195,12 @@ class TestTimestampEditor( unittest.TestCase ):
 
         editor.SetValue( 0 )
         self.assertFalse( editor._raw_toggle.isChecked() )
-        self.assertEqual( editor.GetValue(), 0 )
+        self.assertEqual( editor.GetValue(), KVTypes.KVValue( KVTypes.KVValueType.TIMESTAMP, 0 ) )
 
         editor.SetValue( 1765440000 )
-        self.assertEqual( editor.GetValue(), 1765440000 )
+        self.assertEqual( editor.GetValue().value, 1765440000 )
+        self.assertIsNone( editor.GetValue().timestamp_tz )
+        self.assertIsNone( editor.GetValue().timestamp_micros )
 
     def test_out_of_range_switches_to_raw( self ):
 
@@ -206,10 +208,10 @@ class TestTimestampEditor( unittest.TestCase ):
 
         editor.SetValue( 2 ** 40 )
         self.assertTrue( editor._raw_toggle.isChecked() )
-        self.assertEqual( editor.GetValue(), 2 ** 40 )
+        self.assertEqual( editor.GetValue().value, 2 ** 40 )
 
         editor.SetValue( HXC.INT64_MIN )
-        self.assertEqual( editor.GetValue(), HXC.INT64_MIN )
+        self.assertEqual( editor.GetValue().value, HXC.INT64_MIN )
 
     def test_raw_accepts_iso8601( self ):
 
@@ -220,7 +222,25 @@ class TestTimestampEditor( unittest.TestCase ):
 
         expected = int( datetime.datetime( 2024, 1, 2, 3, 4, 5, tzinfo = datetime.timezone.utc ).timestamp() )
 
-        self.assertEqual( editor.GetValue(), expected )
+        self.assertEqual( editor.GetValue().value, expected )
+
+        # a zone suffix and a fraction travel with the value now
+
+        editor._raw_edit.setText( '2024-01-02 03:04:05.25 EST' )
+
+        value = editor.GetValue()
+
+        self.assertEqual( value.timestamp_tz, 'EST' )
+        self.assertEqual( value.timestamp_micros, 250000 )
+        self.assertEqual( value.value, expected + 5 * 3600 )
+
+        editor._raw_edit.setText( '1765440000.5' )
+
+        value = editor.GetValue()
+
+        self.assertEqual( value.value, 1765440000 )
+        self.assertEqual( value.timestamp_micros, 500000 )
+        self.assertIsNone( value.timestamp_tz )
 
     def test_now_button( self ):
 
@@ -233,7 +253,95 @@ class TestTimestampEditor( unittest.TestCase ):
 
         nowish = datetime.datetime.now( datetime.timezone.utc ).timestamp()
 
-        self.assertLess( abs( editor.GetValue() - nowish ), 5 )
+        self.assertLess( abs( editor.GetValue().value - nowish ), 5 )
+
+    def test_zone_and_fraction_editing( self ):
+
+        editor = HXE.TimestampEditor( None )
+
+        # a value with an explicit zone + fraction prefills both fields
+
+        rich = KVTypes.ParseTimestampValueFromText( '2026-12-11 10:00:00.5 GMT+3' )
+
+        editor.SetValue( rich )
+
+        self.assertEqual( editor._zone_choice.GetValue(), 'GMT+3' )
+        self.assertEqual( editor._fraction_edit.text(), '5' )
+
+        value = editor.GetValue()
+
+        self.assertEqual( value, rich )
+
+        # the picker shows the wall time in the value's own zone
+
+        self.assertEqual( editor._datetime_edit.dateTime().toString( 'yyyy-MM-dd HH:mm:ss' ), '2026-12-11 10:00:00' )
+
+        # clearing the zone choice drops the stored zone, keeps the
+        # wall time as typed in the display zone (utc headless)
+
+        editor._zone_choice.SetValue( None )
+
+        value = editor.GetValue()
+
+        self.assertIsNone( value.timestamp_tz )
+        self.assertEqual( value.timestamp_micros, 500000 )
+        self.assertEqual( editor._datetime_edit.dateTime().toString( 'yyyy-MM-dd HH:mm:ss' ), '2026-12-11 10:00:00' )
+
+        # picking a named zone re-expresses the same wall time
+
+        editor._zone_choice.SetValue( 'EST' )
+
+        value = editor.GetValue()
+
+        self.assertEqual( value.timestamp_tz, 'EST' )
+        self.assertEqual( editor._datetime_edit.dateTime().toString( 'yyyy-MM-dd HH:mm:ss' ), '2026-12-11 10:00:00' )
+
+        # the fraction field validates
+
+        editor._fraction_edit.setText( '12' )
+
+        self.assertEqual( editor.GetValue().timestamp_micros, 120000 )
+
+        editor._fraction_edit.setText( '' )
+
+        self.assertIsNone( editor.GetValue().timestamp_micros )
+
+        with self.assertRaises( KVTypes.KVValueTypeError ):
+
+            editor._fraction_edit.setText( '1234567' )
+
+            editor.GetValue()
+
+    def test_zone_choice_changed_keeps_wall_time( self ):
+
+        editor = HXE.TimestampEditor( None )
+
+        editor.SetValue( 1796983200 ) # 2026-12-11 10:00:00 utc
+
+        self.assertEqual( editor._datetime_edit.dateTime().toString( 'yyyy-MM-dd HH:mm:ss' ), '2026-12-11 10:00:00' )
+
+        # switching to GMT+3 keeps the wall clock at 10:00 (data-entry
+        # semantics: the fields say what they say, in the chosen zone)
+
+        editor._zone_choice.SetValue( 'GMT+3' )
+
+        self.assertEqual( editor._datetime_edit.dateTime().toString( 'yyyy-MM-dd HH:mm:ss' ), '2026-12-11 10:00:00' )
+
+        # and the instant is now 10:00 at +3
+
+        self.assertEqual( editor.GetValue().value, 1796983200 - 3 * 3600 )
+
+    def test_plain_int_set_value_means_no_extras( self ):
+
+        editor = HXE.TimestampEditor( None )
+
+        editor.SetValue( 1796983200 )
+
+        value = editor.GetValue()
+
+        self.assertEqual( value.value, 1796983200 )
+        self.assertIsNone( value.timestamp_tz )
+        self.assertIsNone( value.timestamp_micros )
 
     def test_empty_raw( self ):
 

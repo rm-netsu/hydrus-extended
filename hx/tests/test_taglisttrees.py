@@ -349,7 +349,7 @@ class TestTagListTrees( unittest.TestCase ):
 
         hx.ui.HXUISettings = self.settings
 
-        HXTagListTrees._mode_cache.clear()
+        HXTagListTrees.ResetCachesForTests()
 
     def tearDown( self ):
 
@@ -361,7 +361,7 @@ class TestTagListTrees( unittest.TestCase ):
 
             delattr( hx.ui, 'HXUISettings' )
 
-        HXTagListTrees._mode_cache.clear()
+        HXTagListTrees.ResetCachesForTests()
 
     def _SetMode( self, location_key, mode ):
 
@@ -1238,6 +1238,228 @@ class TestTagListTrees( unittest.TestCase ):
         stranger = types.SimpleNamespace( _hx_tree_controller = 'garbage' )
 
         self.assertIsNone( HXTagListTrees.GetController( stranger ) )
+
+
+
+    # --- the 0.8.0 tree presentation settings ---
+
+    def test_indent_setting_round_trip_and_validation( self ):
+
+        self.assertEqual( HXTagListTrees.GetIndentStepChars(), 4 )
+
+        HXTagListTrees.SetIndentStepChars( 8 )
+
+        self.assertEqual( HXTagListTrees.GetIndentStepChars(), 8 )
+
+        # clamped into range
+
+        HXTagListTrees.SetIndentStepChars( 99 )
+
+        self.assertEqual( HXTagListTrees.GetIndentStepChars(), 16 )
+
+        HXTagListTrees.SetIndentStepChars( -3 )
+
+        self.assertEqual( HXTagListTrees.GetIndentStepChars(), 0 )
+
+        # and persisted through the settings layer
+
+        self.assertEqual( self.settings.GetUISetting( HXTagListTrees.INDENT_SETTING ), 0 )
+
+        with self.assertRaises( ValueError ):
+
+            HXTagListTrees.SetIndentStepChars( 'wide' )
+
+
+    def test_indent_setting_drives_the_pixel_step( self ):
+
+        listbox = self._MakeListBox( [ 'artist:ar1', 'artist:ar2', 'ns:aaa' ] )
+
+        controller = self._AttachTree( listbox, 'search_page' )
+
+        # the FakeListBox metrics answer a fixed 10px per 'n'
+
+        HXTagListTrees.SetIndentStepChars( 4 )
+
+        self.assertEqual( controller.GetIndentPixels( HXTagListTrees.GetController( listbox )._namespace_terms[ 'artist' ] ), 0 )
+
+        leaf = next( term for term in listbox._ordered_terms if term.GetTag() == 'artist:ar1' )
+
+        self.assertEqual( controller.GetIndentPixels( leaf ), 32 )
+
+        # changing the setting re-layouts live lists and the step follows
+
+        HXTagListTrees.SetIndentStepChars( 2 )
+
+        self.assertEqual( controller.GetIndentPixels( leaf ), 16 )
+
+        # zero indent: flat-left rows
+
+        HXTagListTrees.SetIndentStepChars( 0 )
+
+        self.assertEqual( controller.GetIndentPixels( leaf ), 0 )
+
+
+    def test_collapse_state_is_remembered_per_path_and_place( self ):
+
+        listbox = self._MakeListBox( [ 'artist:ar1', 'character:ch1', 'ns:aaa' ] )
+
+        controller = self._AttachTree( listbox, 'search_page' )
+
+        artist_term = controller._namespace_terms[ 'artist' ]
+
+        self.assertTrue( artist_term.expanded ) # starts expanded
+
+        # collapse it (what a click does)
+
+        artist_term.expanded = False
+
+        HXTagListTrees._RememberExpandedState( 'search_page', 'artist', False )
+
+        # a fresh listbox of the SAME place picks the state up...
+
+        listbox2 = self._MakeListBox( [ 'artist:ar1', 'character:ch1' ] )
+
+        self._AttachTree( listbox2, 'search_page' )
+
+        self.assertFalse( HXTagListTrees.GetController( listbox2 )._namespace_terms[ 'artist' ].expanded )
+        self.assertTrue( HXTagListTrees.GetController( listbox2 )._namespace_terms[ 'character' ].expanded )
+
+        # ...but another place does not
+
+        listbox3 = self._MakeListBox( [ 'artist:ar1' ] )
+
+        self._AttachTree( listbox3, 'manage_tags' )
+
+        self.assertTrue( HXTagListTrees.GetController( listbox3 )._namespace_terms[ 'artist' ].expanded )
+
+        # and the state round-trips through the settings layer
+
+        state = self.settings.GetUISetting( HXTagListTrees.TREE_STATE_SETTING )
+
+        self.assertEqual( state[ 'search_page' ][ 'artist' ], False )
+
+
+    def test_start_collapsed_option( self ):
+
+        HXTagListTrees.SetStartCollapsed( True )
+
+        listbox = self._MakeListBox( [ 'artist:ar1', 'ns:aaa' ] )
+
+        controller = self._AttachTree( listbox, 'search_page' )
+
+        self.assertFalse( controller._namespace_terms[ 'artist' ].expanded )
+        self.assertFalse( controller._namespace_terms[ 'ns' ].expanded )
+
+        # an explicit toggle still wins for that path
+
+        HXTagListTrees._RememberExpandedState( 'search_page', 'ns', True )
+
+        listbox2 = self._MakeListBox( [ 'artist:ar1', 'ns:aaa' ] )
+
+        self._AttachTree( listbox2, 'search_page' )
+
+        self.assertFalse( HXTagListTrees.GetController( listbox2 )._namespace_terms[ 'artist' ].expanded )
+        self.assertTrue( HXTagListTrees.GetController( listbox2 )._namespace_terms[ 'ns' ].expanded )
+
+
+    def test_expand_all_and_collapse_all( self ):
+
+        HXTagListTrees.SetStartCollapsed( True )
+
+        listbox = self._MakeListBox( [ 'artist:ar1', 'character:ch1', 'ns:aaa' ] )
+
+        controller = self._AttachTree( listbox, 'search_page' )
+
+        self.assertFalse( controller._namespace_terms[ 'artist' ].expanded )
+
+        controller.ExpandAll()
+
+        self.assertTrue( all( term.expanded for term in controller._namespace_terms.values() ) )
+
+        # the branches are visible again (3 leaves + 3 grouping rows)
+
+        self.assertEqual( listbox._total_positional_rows, 6 )
+
+        controller.CollapseAll()
+
+        self.assertFalse( any( term.expanded for term in controller._namespace_terms.values() ) )
+
+        # only the grouping rows remain
+
+        self.assertEqual( listbox._total_positional_rows, 3 )
+
+        # and the collapse-all is remembered
+
+        state = self.settings.GetUISetting( HXTagListTrees.TREE_STATE_SETTING )
+
+        self.assertEqual( state[ 'search_page' ][ 'artist' ], False )
+
+
+    def test_real_term_count_ignores_grouping_rows_and_folds( self ):
+
+        listbox = self._MakeListBox( [
+            'character:ch2',
+            'ns.subns:ccc',
+            'character:ch1',
+            'ns.subns:bbb',
+            'artist:ar1',
+            'ns:aaa',
+        ] )
+
+        controller = self._AttachTree( listbox, 'search_page' )
+
+        # 6 real tags, 4 grouping rows
+
+        self.assertEqual( len( listbox._ordered_terms ), 10 )
+
+        self.assertEqual( controller.GetRealTermCount(), 6 )
+
+        # collapsing branches must not change the number
+
+        controller.CollapseAll()
+
+        self.assertEqual( controller.GetRealTermCount(), 6 )
+
+        # a fresh listbox with the state remembered stays 6
+
+        listbox2 = self._MakeListBox( [
+            'character:ch2',
+            'ns.subns:ccc',
+            'character:ch1',
+            'ns.subns:bbb',
+            'artist:ar1',
+            'ns:aaa',
+        ] )
+
+        controller2 = self._AttachTree( listbox2, 'search_page' )
+
+        self.assertEqual( controller2.GetRealTermCount(), 6 )
+
+
+    def test_real_term_count_without_counters_counts_collapsed_descendants( self ):
+
+        # a listbox without the counter machinery falls back to visible
+        # terms + collapsed descendants
+
+        listbox = self._MakeListBox( [ 'artist:ar1', 'artist:ar2', 'ns:aaa' ] )
+        listbox._include_counts = False
+
+        # a listbox without the counter machinery at all
+
+        del listbox._current_tags_to_count
+        del listbox._deleted_tags_to_count
+        del listbox._pending_tags_to_count
+        del listbox._petitioned_tags_to_count
+
+        controller = self._AttachTree( listbox, 'search_page' )
+
+        self.assertIsNone( controller._GetCurrentTags() )
+
+        self.assertEqual( controller.GetRealTermCount(), 3 )
+
+        controller.CollapseAll()
+
+        self.assertEqual( controller.GetRealTermCount(), 3 )
 
 
 if __name__ == '__main__':

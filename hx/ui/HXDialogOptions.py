@@ -5,8 +5,10 @@
 A clone of the native options dialog (``file > options``), holding every
 Hydrus Extended setting in one place:
 
-* the **extended** page -- the framework settings (the per-place file
-  tag list flat/tree choices) and the version blurb;
+* the **extended** page -- the framework blurb;
+* the **tag presentation** page (0.8.0, like the native one) -- how the
+  file tag lists draw: per-place flat / namespace tree, the tree
+  indent width and the start-collapsed option;
 * one page per registered ext-service (kvmeta, tagwiki, ...) -- the
   service-section registry (``HXSettingsSections``) decides what shows
   up, so a future service adds its section without touching this
@@ -20,7 +22,8 @@ compler jump-and-highlight, and the ``ManagePanel`` /
 ``CommitChanges`` protocol -- the dialog's OK button calls
 ``UpdateOptions()`` on every page, exactly like the native one.
 
-Opened from the 'extended' menubar menu ('options'); everything runs on
+Opened from the 'extended' menubar menu ('options'); the search box
+sits on top (0.8.0); everything runs on
 the qt gui thread and a broken page can never stop the dialog (each
 page build is guarded).
 """
@@ -48,6 +51,12 @@ FRAME_KEY = 'hx_options_dialog'
 
 FRAMEWORK_PAGE_NAME = 'extended'
 
+# the tag presentation page's listbook name (0.8.0 -- the file tag
+# list choices moved from the 'extended' page to their own page, named
+# after the native options dialog's own 'tag presentation')
+
+TAG_PRESENTATION_PAGE_NAME = 'tag presentation'
+
 # which page was open when the dialog was last OK'd / left
 
 LAST_PANEL_SETTING = 'options_last_panel_v1'
@@ -67,6 +76,17 @@ class ManageExtendedOptionsPanel( ClientGUIScrolledPanels.ManagePanel ):
         try:
 
             self._listbook.AddPage( FRAMEWORK_PAGE_NAME, HXOptionsPages.ExtendedOptionsPanel( self._listbook ) )
+
+        except Exception:
+
+            traceback.print_exc()
+
+        # the tag presentation page -- like the native options dialog
+        # has one (0.8.0: the file tag list choices moved here)
+
+        try:
+
+            self._listbook.AddPage( TAG_PRESENTATION_PAGE_NAME, HXOptionsPages.TagPresentationOptionsPanel( self._listbook ) )
 
         except Exception:
 
@@ -176,8 +196,11 @@ class ManageExtendedOptionsPanel( ClientGUIScrolledPanels.ManagePanel ):
 
         vbox = QP.VBoxLayout()
 
+        # 0.8.0: the search box sits on top, above the pages (it reads
+        # like a filter for what is below)
+
+        QP.AddToLayout( vbox, self._options_search, CC.FLAGS_EXPAND_SIZER_PERPENDICULAR )
         QP.AddToLayout( vbox, self._listbook, CC.FLAGS_EXPAND_BOTH_WAYS )
-        QP.AddToLayout( vbox, self._options_search, CC.FLAGS_EXPAND_SIZER_BOTH_WAYS )
 
         self.widget().setLayout( vbox )
 
